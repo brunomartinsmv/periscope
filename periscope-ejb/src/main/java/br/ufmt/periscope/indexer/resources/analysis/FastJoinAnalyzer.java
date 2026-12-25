@@ -1,6 +1,7 @@
 package br.ufmt.periscope.indexer.resources.analysis;
 
 import java.io.Serializable;
+import java.util.function.UnaryOperator;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -18,8 +19,7 @@ import org.apache.lucene.analysis.miscellaneous.ASCIIFoldingFilter;
  * The PatenteeAnalyzer class will make the patentee names pre-processing, the
  * operations is : Normalize (pass the characters to lowercase); Pass the chars
  * to your ASCII equivalents; Removes the English Stopwords; Removes the Common
- * Descriptors of the names; Condense the name, removing all the withespaces;
- * Create the Acronym for the name
+ * Descriptors of the names.
  *
  * @author mattyws
  */
@@ -41,19 +41,18 @@ public class FastJoinAnalyzer extends Analyzer  implements Serializable{
     
     @Override
     protected TokenStreamComponents createComponents(String field) {
-        // Tokenizes the string by withespace
-        Tokenizer source = new WhitespaceTokenizer();
-        
-        LowerCaseFilter lowerCaseFilter = new LowerCaseFilter(source);
-        
-        ASCIIFoldingFilter aSCIIFoldingFilter = new ASCIIFoldingFilter(lowerCaseFilter);
-        
-        StopFilter stopFilter = new StopFilter(aSCIIFoldingFilter, EnglishAnalyzer.ENGLISH_STOP_WORDS_SET);
-        
-        CommonDescriptorsTokenFilter commonDescriptorsTokenFilter = new CommonDescriptorsTokenFilter(stopFilter, descriptorSet);
+        return buildComponents(descriptorSet, UnaryOperator.identity());
+    }
 
-        return new TokenStreamComponents(source, commonDescriptorsTokenFilter);
-        
+    static TokenStreamComponents buildComponents(
+            CommonDescriptorsSet descriptorSet,
+            UnaryOperator<TokenStream> tail) {
+        Tokenizer source = new WhitespaceTokenizer();
+        TokenStream stream = new LowerCaseFilter(source);
+        stream = new ASCIIFoldingFilter(stream);
+        stream = new StopFilter(stream, EnglishAnalyzer.ENGLISH_STOP_WORDS_SET);
+        stream = new CommonDescriptorsTokenFilter(stream, descriptorSet);
+        return new TokenStreamComponents(source, tail.apply(stream));
     }
 
 }

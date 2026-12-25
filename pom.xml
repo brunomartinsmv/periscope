@@ -22,7 +22,6 @@
       <mongodb.version>5.17.0</mongodb.version>
       <angus-mail.version>2.0.5</angus-mail.version>
       <lucene.version>9.12.0</lucene.version>
-      <pdfbox.version>3.0.8</pdfbox.version>
       <poi.version>5.5.1</poi.version>
       <jackson.version>2.18.13</jackson.version>
       <log4j.version>2.25.6</log4j.version>
@@ -104,11 +103,6 @@
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
             <version>${poi.version}</version>
-         </dependency>
-         <dependency>
-            <groupId>org.apache.pdfbox</groupId>
-            <artifactId>pdfbox</artifactId>
-            <version>${pdfbox.version}</version>
          </dependency>
 
          <!-- Keep all Jackson modules aligned in WEB-INF/lib (server modules excluded) -->

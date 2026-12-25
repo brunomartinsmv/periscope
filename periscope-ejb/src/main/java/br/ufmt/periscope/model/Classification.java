@@ -21,9 +21,8 @@ public class Classification implements Serializable {
     }
 
     public Classification(String value, ClassificationType type) {
-        this.value = value;
         this.setType(type);
-        updateClassGroupSubGroup(value);
+        this.setValue(value);
     }
 
     private void updateClassGroupSubGroup(String val) {

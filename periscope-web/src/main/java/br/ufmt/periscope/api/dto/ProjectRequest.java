@@ -8,7 +8,4 @@ public record ProjectRequest(
         Boolean isPublic,
         List<String> observerIds
 ) {
-    public ProjectRequest(String title, String description, Boolean isPublic) {
-        this(title, description, isPublic, null);
-    }
 }

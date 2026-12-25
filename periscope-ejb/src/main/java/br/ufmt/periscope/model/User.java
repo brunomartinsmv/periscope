@@ -3,6 +3,7 @@ package br.ufmt.periscope.model;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import org.bson.types.ObjectId;
 
 import dev.morphia.annotations.Entity;
@@ -116,10 +117,17 @@ public class User implements Serializable {
 
     @Override
     public boolean equals(Object obj) {
-        if (obj instanceof User) {
-            User o = (User) obj;
-            return this.id.equals(o.id);
+        if (this == obj) {
+            return true;
         }
-        return false; //To change body of generated methods, choose Tools | Templates.
+        if (!(obj instanceof User o)) {
+            return false;
+        }
+        return this.id != null && this.id.equals(o.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(this.id);
     }
 }

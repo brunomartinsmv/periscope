@@ -3,7 +3,6 @@ package br.ufmt.periscope.model;
 import java.io.Serializable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 
@@ -243,30 +242,6 @@ public class Patent implements Serializable {
 
     public void setShared(Boolean shared) {
         this.shared = shared;
-    }
-
-    public String getApplicantsToString() {
-        if (applicants == null) {
-            return "";
-        } else {
-            return Arrays.toString(applicants.toArray());
-        }
-    }
-
-    public String getInventorsToString() {
-        if (inventors == null) {
-            return "";
-        } else {
-            return Arrays.toString(inventors.toArray());
-        }
-    }
-
-    public String getPrioritiesToString() {
-        if (priorities == null) {
-            return "";
-        } else {
-            return Arrays.toString(priorities.toArray());
-        }
     }
 
     public String getClassification() {

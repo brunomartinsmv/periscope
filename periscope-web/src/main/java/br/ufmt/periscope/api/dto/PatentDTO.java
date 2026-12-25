@@ -65,23 +65,6 @@ public record PatentDTO(
         );
     }
 
-    /**
-     * Prefer {@link #from(Patent, String)} when the project id is already known
-     * (list/import paths). This overload only reads {@code project} if a stub
-     * with id was already set — it is not safe on a Morphia-lazy reference
-     * while another cursor is open.
-     */
-    public static PatentDTO from(Patent patent) {
-        if (patent == null) {
-            return null;
-        }
-        String projectId = null;
-        if (patent.getProject() != null && patent.getProject().getId() != null) {
-            projectId = patent.getProject().getId().toString();
-        }
-        return from(patent, projectId);
-    }
-
     private static List<String> mapApplicants(List<Applicant> applicants) {
         if (applicants == null) {
             return List.of();

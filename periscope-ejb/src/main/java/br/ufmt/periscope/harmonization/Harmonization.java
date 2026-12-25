@@ -11,6 +11,8 @@ import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 import java.util.ArrayList;
+import java.util.List;
+import org.bson.Document;
 
 import static dev.morphia.query.filters.Filters.eq;
 
@@ -32,7 +34,7 @@ public class Harmonization {
      * @param rule
      */
     public void applyRule(Rule rule) {
-        if (rule == null) {
+        if (rule == null || rule.getType() == null || rule.getSubstitutions() == null) {
             return;
         }
         switch (rule.getType()) {
@@ -61,14 +63,16 @@ public class Harmonization {
         for (String applicant : applicants) {
             ds.find(Patent.class)
                     .filter(eq("project", project), eq("applicants.name", applicant))
-                    .update(new UpdateOptions().multi(true),
-                            UpdateOperators.set("applicants.$.name", rule.getName()),
-                            UpdateOperators.set("applicants.$.harmonized", true),
-                            UpdateOperators.set("applicants.$.acronym", rule.getAcronym()),
+                    .update(new UpdateOptions()
+                                    .multi(true)
+                                    .arrayFilters(List.of(new Document("elem.name", applicant))),
+                            UpdateOperators.set("applicants.$[elem].name", rule.getName()),
+                            UpdateOperators.set("applicants.$[elem].harmonized", true),
+                            UpdateOperators.set("applicants.$[elem].acronym", rule.getAcronym()),
                             // Applicant uses "type" (ApplicantType); Rule still stores it as "nature"
-                            UpdateOperators.set("applicants.$.type", rule.getNature()),
-                            UpdateOperators.set("applicants.$.country", rule.getCountry()),
-                            UpdateOperators.set("applicants.$.state", rule.getState()));
+                            UpdateOperators.set("applicants.$[elem].type", rule.getNature()),
+                            UpdateOperators.set("applicants.$[elem].country", rule.getCountry()),
+                            UpdateOperators.set("applicants.$[elem].state", rule.getState()));
         }
         indexer.indexRule(new ArrayList<String>(rule.getSubstitutions()), rule.getName(),
                 null, null, rule.getProject());
@@ -87,13 +91,15 @@ public class Harmonization {
         for (String inventor : inventors) {
             ds.find(Patent.class)
                     .filter(eq("project", project), eq("inventors.name", inventor))
-                    .update(new UpdateOptions().multi(true),
-                            UpdateOperators.set("inventors.$.name", rule.getName()),
-                            UpdateOperators.set("inventors.$.harmonized", true),
-                            UpdateOperators.set("inventors.$.country", rule.getCountry()),
-                            UpdateOperators.set("inventors.$.state", rule.getState()),
+                    .update(new UpdateOptions()
+                                    .multi(true)
+                                    .arrayFilters(List.of(new Document("elem.name", inventor))),
+                            UpdateOperators.set("inventors.$[elem].name", rule.getName()),
+                            UpdateOperators.set("inventors.$[elem].harmonized", true),
+                            UpdateOperators.set("inventors.$[elem].country", rule.getCountry()),
+                            UpdateOperators.set("inventors.$[elem].state", rule.getState()),
                             // Inventor has no nature/type field — only name/acronym/geo/harmonized
-                            UpdateOperators.set("inventors.$.acronym", rule.getAcronym()));
+                            UpdateOperators.set("inventors.$[elem].acronym", rule.getAcronym()));
         }
 
         indexer.indexRule(null, null, new ArrayList<String>(rule.getSubstitutions()),

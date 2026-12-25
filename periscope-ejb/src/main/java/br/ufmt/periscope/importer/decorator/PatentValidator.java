@@ -109,14 +109,9 @@ public class PatentValidator {
                 }
                 Inventor inventor = new Inventor();
                 inventor.setName(pa.getName());
-                if (pa.getCountry() != null) {
-                    inventor.setCountry(pa.getCountry());
-                } else {
-                    inventor.setCountry(null);
-                }
+                inventor.setCountry(pa.getCountry());
                 inventors.add(inventor);
             }
-            patent.setInventors(inventors);
         }
         if (apps.size() > 1) {
             patent.setShared(true);

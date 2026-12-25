@@ -31,6 +31,7 @@ export function ProjectsPage() {
   const [form, setForm] = useState<ProjectRequest>(emptyForm);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const { data, isLoading, isError, error: queryError } = useQuery({
     queryKey: ['projects'],
@@ -57,9 +58,10 @@ export function ProjectsPage() {
       setForm(emptyForm);
       setFeedback(editing ? t('projects.updated') : t('projects.created'));
       setError(null);
+      setModalError(null);
     },
     onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : t('projects.saveError'));
+      setModalError(err instanceof ApiError ? err.message : t('projects.saveError'));
     },
   });
 
@@ -68,8 +70,10 @@ export function ProjectsPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
       setFeedback(t('projects.deleted'));
+      setError(null);
     },
     onError: (err: unknown) => {
+      setFeedback(null);
       setError(err instanceof ApiError ? err.message : t('projects.deleteError'));
     },
   });
@@ -78,7 +82,7 @@ export function ProjectsPage() {
     setEditing(null);
     setForm(emptyForm);
     setModalOpen(true);
-    setError(null);
+    setModalError(null);
   }
 
   function openEdit(project: Project) {
@@ -90,7 +94,7 @@ export function ProjectsPage() {
       observerIds: project.observerIds || [],
     });
     setModalOpen(true);
-    setError(null);
+    setModalError(null);
   }
 
   function toggleObserver(userId: string) {
@@ -107,7 +111,7 @@ export function ProjectsPage() {
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!form.title.trim()) {
-      setError(t('projects.titleRequired'));
+      setModalError(t('projects.titleRequired'));
       return;
     }
     saveMutation.mutate();
@@ -224,6 +228,7 @@ export function ProjectsPage() {
         onClose={() => setModalOpen(false)}
       >
         <form className="form-grid" onSubmit={onSubmit} data-testid="project-form">
+          {modalError && <ErrorAlert message={modalError} />}
           <div className="field">
             <label htmlFor="title">{t('projects.col.title')}</label>
             <input
@@ -257,7 +262,17 @@ export function ProjectsPage() {
             <span className="muted" style={{ fontSize: '0.82rem' }}>
               {t('projects.observersHelp')}
             </span>
-            {availableObservers.length === 0 ? (
+            {usersQuery.isLoading ? (
+              <Loading />
+            ) : usersQuery.isError ? (
+              <ErrorAlert
+                message={
+                  usersQuery.error instanceof Error
+                    ? usersQuery.error.message
+                    : t('users.loadError')
+                }
+              />
+            ) : availableObservers.length === 0 ? (
               <span className="muted" style={{ fontSize: '0.85rem' }}>
                 {t('projects.noObserversAvailable')}
               </span>

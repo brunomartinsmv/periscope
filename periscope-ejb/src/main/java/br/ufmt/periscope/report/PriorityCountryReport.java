@@ -8,7 +8,6 @@ import java.util.List;
 import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
-import br.ufmt.periscope.report.ChartSeries;
 
 @ApplicationScoped
 @Named

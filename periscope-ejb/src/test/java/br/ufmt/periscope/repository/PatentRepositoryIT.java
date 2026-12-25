@@ -65,9 +65,15 @@ class PatentRepositoryIT {
     @BeforeEach
     void cleanCollections() {
         assumeTrue(datastore != null);
-        datastore.getDatabase().getCollection("User").deleteMany(new Document());
-        datastore.getDatabase().getCollection("Project").deleteMany(new Document());
-        datastore.getDatabase().getCollection("Patent").deleteMany(new Document());
+        datastore.getDatabase()
+                .getCollection(datastore.getMapper().getEntityModel(User.class).getCollectionName())
+                .deleteMany(new Document());
+        datastore.getDatabase()
+                .getCollection(datastore.getMapper().getEntityModel(Project.class).getCollectionName())
+                .deleteMany(new Document());
+        datastore.getDatabase()
+                .getCollection(datastore.getMapper().getEntityModel(Patent.class).getCollectionName())
+                .deleteMany(new Document());
     }
 
     @Test

@@ -27,6 +27,7 @@ export function UsersPage() {
   const [form, setForm] = useState<UserRequest>(emptyForm);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const { data, isLoading, isError, error: queryError } = useQuery({
     queryKey: ['users'],
@@ -65,9 +66,10 @@ export function UsersPage() {
       setForm(emptyForm);
       setFeedback(editing ? t('users.updated') : t('users.created'));
       setError(null);
+      setModalError(null);
     },
     onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : t('users.saveError'));
+      setModalError(err instanceof ApiError ? err.message : t('users.saveError'));
     },
   });
 
@@ -80,6 +82,7 @@ export function UsersPage() {
       setError(null);
     },
     onError: (err: unknown) => {
+      setFeedback(null);
       setError(err instanceof ApiError ? err.message : t('users.deleteError'));
     },
   });
@@ -87,7 +90,7 @@ export function UsersPage() {
   function openCreate() {
     setEditing(null);
     setForm(emptyForm);
-    setError(null);
+    setModalError(null);
     setModalOpen(true);
   }
 
@@ -101,18 +104,18 @@ export function UsersPage() {
       email: user.email || '',
       userLevel: user.userLevel || 'USER',
     });
-    setError(null);
+    setModalError(null);
     setModalOpen(true);
   }
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!form.username?.trim()) {
-      setError(t('users.usernameRequired'));
+      setModalError(t('users.usernameRequired'));
       return;
     }
     if (!editing && !form.password?.trim()) {
-      setError(t('users.passwordRequired'));
+      setModalError(t('users.passwordRequired'));
       return;
     }
     saveMutation.mutate();
@@ -206,6 +209,7 @@ export function UsersPage() {
         onClose={() => setModalOpen(false)}
       >
         <form className="form-grid" onSubmit={onSubmit} data-testid="user-form">
+          {modalError && <ErrorAlert message={modalError} />}
           <div className="form-grid two">
             <div className="field">
               <label htmlFor="user-username">{t('users.username')}</label>

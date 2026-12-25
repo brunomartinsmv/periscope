@@ -64,69 +64,44 @@ public final class CommonDescriptorsTokenFilter extends TokenFilter {
         while (!removed && tokens.size() > 2) {
             // Remove the common descriptors
             while (pos < tokens.size()) {
-                if (!tokens.get(pos).trim().isEmpty()) {
-                    if (descriptorsSet.contains(tokens.get(pos).trim())) {
-                        // In there we may remove it
-                        removeIt = true;
-                        int j = pos + 1;
-                        while (j < tokens.size() && removeIt && pos != 0) {
+                if (descriptorsSet.contains(tokens.get(pos).trim())) {
+                    // In there we may remove it
+                    removeIt = true;
+                    int j = pos + 1;
+                    while (j < tokens.size() && removeIt && pos != 0) {
                         // But if have some word after this that is not an
-                            // common descriptor, we will not remove it
-                            if (tokens.get(j).length() > 1 && !descriptorsSet.contains(tokens.get(j).trim())) {
-                                removeIt = false;
-                            }
-                            j += 1;
+                        // common descriptor, we will not remove it
+                        if (tokens.get(j).length() > 1 && !descriptorsSet.contains(tokens.get(j).trim())) {
+                            removeIt = false;
                         }
-                        // If we need to remove, so, remove
-                        if (removeIt) {
-                            tokens.remove(pos);
-                            pos -= 1;
-                        }
+                        j += 1;
                     }
-                    pos += 1;
+                    // If we need to remove, so, remove
+                    if (removeIt) {
+                        tokens.remove(pos);
+                        pos -= 1;
+                    }
                 }
+                pos += 1;
             }
             if (tokens.isEmpty())
                 tokens = tokensCopy;
             removed = true;
         }
-        // If we already pass through the remove operation, so let's construct
-        // the TokenStream
+        // Emit the filtered tokens directly
         if (removed || tokens.size() <= 2) {
-            // if we not contruct the text, so construct it, this is better to
-            // create the TokenStream
             if (!constructed) {
-                text = "";
-                for (String token : tokens) {
-                    text = text + token + " ";
-                }
                 constructed = true;
-                text = text.trim();
-                // Flush the input TokenStream to create the TokenStream without
-                // the common descriptors
-                termAtt.setEmpty();
+                pos = 0;
                 start = 0;
             }
-            // Creates the new TokenStream
-            if (start < text.length() && !text.isEmpty()) {
-                int i;
-                for (i = start; i < text.length(); i++) {
-                    // If it's a withespace character, create the token
-                    if (Character.isWhitespace(text.charAt(i))) {
-                        offsetAtt.setOffset(start, i);
-                        termAtt.copyBuffer(text.toCharArray(), start, i - start);
-                        start = i + 1;
-                        return true;
-                    }
-                }
-                // If we research to the final of the string, create the last 
-                // token
-                if (i == text.length()) {
-                    offsetAtt.setOffset(start, i);
-                    termAtt.copyBuffer(text.toCharArray(), start, i - start);
-                    start = i + 1;
-                    return true;
-                }
+            if (pos < tokens.size()) {
+                String token = tokens.get(pos++);
+                int end = start + token.length();
+                offsetAtt.setOffset(start, end);
+                termAtt.setEmpty().append(token);
+                start = end + 1;
+                return true;
             }
         }
         // Flush the results because the reuse strategy of the Lucene
@@ -134,8 +109,16 @@ public final class CommonDescriptorsTokenFilter extends TokenFilter {
         return false;
     }
 
+    @Override
+    public void reset() throws IOException {
+        super.reset();
+        this.flush();
+    }
+
     private void flush() {
         pos = 0;
+        start = 0;
+        text = null;
         tokens = new ArrayList<String>();
         tokensCopy = new ArrayList<String>();
         consumed = false;

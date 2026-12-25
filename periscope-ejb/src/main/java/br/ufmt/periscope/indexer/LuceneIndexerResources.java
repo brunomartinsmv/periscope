@@ -2,7 +2,6 @@ package br.ufmt.periscope.indexer;
 
 import br.ufmt.periscope.bean.SeedBean;
 import br.ufmt.periscope.indexer.resources.analysis.DataSignaturesAnalyzer;
-import br.ufmt.periscope.indexer.resources.analysis.FastJoinAnalyzer;
 import java.io.IOException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -35,8 +34,9 @@ import org.apache.lucene.store.FSDirectory;
 public class LuceneIndexerResources {
 
     private static final Logger LOG = Logger.getLogger(LuceneIndexerResources.class.getName());
+    private static final int LOCK_RETRY_ATTEMPTS = 5;
+    private static final long LOCK_RETRY_DELAY_MS = 100L;
 
-    private @Inject FastJoinAnalyzer fastJoinAnalyzer;
     private @Inject DataSignaturesAnalyzer dataSignaturesAnalyzer;
 
     public IndexReader getReader() {
@@ -61,29 +61,60 @@ public class LuceneIndexerResources {
     }
 
     public IndexWriter getIndexWriter() {
-        Directory dir = this.getLocalLuceneDirectory();
-        if (dir == null) {
-            return null;
-        }
-        IndexWriterConfig config = this.getIndexConfig();
-        try {
-            return new IndexWriter(dir, config);
-        } catch (IndexFormatTooOldException | LockObtainFailedException ex) {
-            LOG.log(Level.WARNING, "Lucene writer open failed; wiping index and retrying", ex);
-            wipeIndexDirectory();
-            dir = this.getLocalLuceneDirectory();
+        for (int attempt = 1; attempt <= LOCK_RETRY_ATTEMPTS; attempt++) {
+            Directory dir = this.getLocalLuceneDirectory();
             if (dir == null) {
                 return null;
             }
             try {
                 return new IndexWriter(dir, this.getIndexConfig());
-            } catch (IOException retryEx) {
-                LOG.log(Level.SEVERE, "Retry IndexWriter open failed", retryEx);
+            } catch (IndexFormatTooOldException ex) {
+                closeQuietly(dir);
+                LOG.log(Level.WARNING, "Incompatible Lucene index under {0}; wiping and retrying",
+                        SeedBean.PERISCOPE_DIR);
+                wipeIndexDirectory();
+                dir = this.getLocalLuceneDirectory();
+                if (dir == null) {
+                    return null;
+                }
+                try {
+                    return new IndexWriter(dir, this.getIndexConfig());
+                } catch (IOException retryEx) {
+                    closeQuietly(dir);
+                    LOG.log(Level.SEVERE, "Retry IndexWriter open failed", retryEx);
+                    return null;
+                }
+            } catch (LockObtainFailedException ex) {
+                closeQuietly(dir);
+                if (attempt == LOCK_RETRY_ATTEMPTS) {
+                    LOG.log(Level.SEVERE,
+                            "Lucene index lock held by another active writer after retries; refusing to wipe index",
+                            ex);
+                    return null;
+                }
+                try {
+                    Thread.sleep(LOCK_RETRY_DELAY_MS);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    LOG.log(Level.WARNING, "Interrupted while waiting for Lucene write lock", ie);
+                    return null;
+                }
+            } catch (IOException ex) {
+                closeQuietly(dir);
+                LOG.log(Level.SEVERE, "Failed to open Lucene IndexWriter", ex);
                 return null;
             }
-        } catch (IOException ex) {
-            LOG.log(Level.SEVERE, "Failed to open Lucene IndexWriter", ex);
-            return null;
+        }
+        return null;
+    }
+
+    private static void closeQuietly(Directory dir) {
+        if (dir != null) {
+            try {
+                dir.close();
+            } catch (IOException ignored) {
+                // ignore
+            }
         }
     }
 

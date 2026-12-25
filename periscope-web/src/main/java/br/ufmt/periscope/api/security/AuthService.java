@@ -30,19 +30,17 @@ public class AuthService {
 
     public JwtService.JwtClaims validate(String token) {
         JwtService.JwtClaims claims = jwtService.parseAndValidate(token);
-        if (revocationStore != null) {
-            if (claims.jti() != null && revocationStore.isRevoked(claims.jti())) {
-                throw new IllegalArgumentException("Token revoked");
-            }
-            if (revocationStore.isVersionRevoked(claims.subject(), claims.tokenVersion())) {
-                throw new IllegalArgumentException("Token revoked");
-            }
+        if (claims.jti() != null && revocationStore.isRevoked(claims.jti())) {
+            throw new IllegalArgumentException("Token revoked");
+        }
+        if (revocationStore.isVersionRevoked(claims.subject(), claims.tokenVersion())) {
+            throw new IllegalArgumentException("Token revoked");
         }
         return claims;
     }
 
     public void revoke(JwtService.JwtClaims claims) {
-        if (revocationStore != null && claims != null && claims.jti() != null) {
+        if (claims != null && claims.jti() != null) {
             revocationStore.revoke(claims.jti(), claims.exp());
         }
     }
@@ -57,7 +55,7 @@ public class AuthService {
 
     public AuthResult rotateAfterPasswordChange(User user, JwtService.JwtClaims currentClaims) {
         revoke(currentClaims);
-        if (revocationStore != null && user != null) {
+        if (user != null) {
             revocationStore.revokeAllForUserBeforeVersion(user.getUsername(), user.getTokenVersion());
         }
         String level = user != null && user.getUserLevel() != null ? user.getUserLevel().name() : "USER";
@@ -70,7 +68,7 @@ public class AuthService {
     }
 
     public long getExpirationSeconds() {
-        return jwtService != null ? jwtService.getExpirationSeconds() : 8 * 3600L;
+        return jwtService.getExpirationSeconds();
     }
 
     public record AuthResult(String token, User user) {

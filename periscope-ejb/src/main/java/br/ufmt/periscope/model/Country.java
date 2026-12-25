@@ -4,6 +4,7 @@ import dev.morphia.annotations.Entity;
 import dev.morphia.annotations.Id;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import org.bson.types.ObjectId;
 
@@ -59,16 +60,18 @@ public class Country implements Serializable, Comparable<Country> {
         this.states = states;
     }
 
+    private static final Comparator<String> NULL_SAFE_STR = Comparator.nullsFirst(Comparator.naturalOrder());
+
     @Override
     public int compareTo(Country o) {
-        int ret;
-        ret = this.name.compareTo(o.name);
-        if (ret == 0) {
-            if (this.acronym != null) {
-                return this.acronym.compareTo(o.acronym);
-            }
+        if (o == null) {
+            return 1;
         }
-        return ret;
+        int ret = NULL_SAFE_STR.compare(this.getName(), o.getName());
+        if (ret != 0) {
+            return ret;
+        }
+        return NULL_SAFE_STR.compare(this.getAcronym(), o.getAcronym());
     }
 
 }

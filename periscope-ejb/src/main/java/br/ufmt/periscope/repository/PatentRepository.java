@@ -7,17 +7,18 @@ import br.ufmt.periscope.model.Patent;
 import br.ufmt.periscope.model.Project;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.Sorts;
-import com.mongodb.client.model.Updates;
 import dev.morphia.Datastore;
 import dev.morphia.query.FindOptions;
 import dev.morphia.query.Query;
 import static dev.morphia.query.filters.Filters.eq;
 import static dev.morphia.query.filters.Filters.regex;
 import java.util.ArrayList;
-import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -29,19 +30,22 @@ import org.bson.types.ObjectId;
 @Named
 public class PatentRepository {
 
+    private static final Logger LOG = Logger.getLogger(PatentRepository.class.getName());
+
     @Inject
     private Datastore ds;
     @Inject
     private PatentIndexer patentIndexer;
-    private Project currentProject;
     @Inject
     private PatentValidator validator;
-    private Boolean completed;
-    private Boolean blacklisted;
-    private Integer rowCount = null;
 
     public void savePatentToDatabase(PatentImporter patents, Project project) {
+        savePatentToDatabase(patents, project, null);
+    }
+
+    public void savePatentToDatabase(PatentImporter patents, Project project, List<String> indexingWarnings) {
         List<Patent> patentsCache = new ArrayList<Patent>();
+        Set<String> seenKeys = new HashSet<String>();
         int cont = 0;
         if (project.getPatents() == null) {
             project.setPatents(new ArrayList<Patent>());
@@ -52,6 +56,10 @@ public class PatentRepository {
                 continue;
             }
             p.setProject(project);
+            String dedupeKey = patentDedupeKey(p);
+            if (dedupeKey != null && !seenKeys.add(dedupeKey)) {
+                continue;
+            }
 
             if (!patentExistsForProject(p, project)) {
                 project.getPatents().add(p);
@@ -59,20 +67,38 @@ public class PatentRepository {
                 cont++;
             }
             if (cont >= 30) {
-                ds.save(patentsCache);
-                ds.save(project);
-                patentIndexer.indexPatents(patentsCache, project);
+                flushImportBatch(patentsCache, project, indexingWarnings);
                 patentsCache.clear();
                 cont = 0;
             }
         }
         if (cont > 0) {
-            ds.save(patentsCache);
-            ds.save(project);
-            patentIndexer.indexPatents(patentsCache, project);
+            flushImportBatch(patentsCache, project, indexingWarnings);
             patentsCache.clear();
         }
+    }
 
+    private void flushImportBatch(List<Patent> patentsCache, Project project, List<String> indexingWarnings) {
+        ds.save(patentsCache);
+        ds.save(project);
+        try {
+            patentIndexer.indexPatents(patentsCache, project);
+        } catch (RuntimeException ex) {
+            LOG.log(Level.WARNING, "Lucene indexing warning after saving imported batch", ex);
+            if (indexingWarnings != null) {
+                indexingWarnings.add("Imported with indexing warning: " + ex.getMessage());
+            }
+        }
+    }
+
+    private static String patentDedupeKey(Patent patent) {
+        if (patent.getPublicationNumber() != null && !patent.getPublicationNumber().isEmpty()) {
+            return "pub:" + patent.getPublicationNumber();
+        }
+        if (patent.getApplicationNumber() != null && !patent.getApplicationNumber().isEmpty()) {
+            return "app:" + patent.getApplicationNumber();
+        }
+        return null;
     }
 
     public void savePatentToDatabase(Patent p, Project project) {
@@ -104,95 +130,24 @@ public class PatentRepository {
                 .count() > 0;
     }
 
-    public void sendPatentToBlacklist(Patent patent) {
-        MongoCollection<Document> coll = ds.getDatabase()
-                .getCollection(ds.getMapper().getEntityModel(Patent.class).getCollectionName());
-        coll.updateOne(
-                Filters.eq("_id", patent.getId()),
-                Updates.set("blacklisted", !patent.getBlacklisted()));
-    }
-
     public void savePatent(Patent patent) {
         validator.validate(patent);
-        patentIndexer.indexPatent(patent);
         ds.save(patent);
+        patentIndexer.indexPatent(patent);
     }
 
-    public List<Patent> getPatentsComplete(Project project, Boolean complete) {
-        return ds.find(Patent.class)
-                .filter(
-                        eq("completed", complete),
-                        eq("blacklisted", false),
-                        eq("project", project))
-                .iterator().toList();
-    }
-
-    public List<Patent> getPatentsDarklist(Project project, Boolean darklist) {
-        return ds.find(Patent.class)
-                .filter(
-                        eq("blacklisted", darklist),
-                        eq("project", project))
-                .iterator().toList();
-    }
-
-    public List<Patent> getAllPatents(Project project) {
-        return ds.find(Patent.class)
-                .filter(eq("project", project))
-                .iterator().toList();
-    }
-
-    public List<Patent> getPatentWithId(Project project, ObjectId id) {
-        return ds.find(Patent.class)
-                .filter(
-                        eq("project", project),
-                        eq("_id", id))
-                .iterator().toList();
-    }
-
-    public List<Patent> getPatentWithApplicant(Project project, String applicantName) {
-        return ds.find(Patent.class)
-                .filter(
-                        eq("project", project),
-                        eq("applicants.name", applicantName))
-                .iterator().toList();
-    }
-
-    public Date getMinDate(Project currentProject, int selectedDate) {
-        String date = selectedDate == 2 ? "applicationDate" : "publicationDate";
-        MongoCollection<Document> coll = ds.getDatabase()
-                .getCollection(ds.getMapper().getEntityModel(Patent.class).getCollectionName());
-        Document doc = coll.find(Filters.and(
-                        Filters.eq("project.$id", currentProject.getId()),
-                        Filters.eq("blacklisted", false)))
-                .sort(Sorts.ascending(date))
-                .limit(1)
-                .first();
-        return doc == null ? null : doc.getDate(date);
-    }
-
-    public Date getMaxDate(Project currentProject, int selectedDate) {
-        String date = selectedDate == 2 ? "applicationDate" : "publicationDate";
-        MongoCollection<Document> coll = ds.getDatabase()
-                .getCollection(ds.getMapper().getEntityModel(Patent.class).getCollectionName());
-        Document doc = coll.find(Filters.and(
-                        Filters.eq("project.$id", currentProject.getId()),
-                        Filters.eq("blacklisted", false)))
-                .sort(Sorts.descending(date))
-                .limit(1)
-                .first();
-        return doc == null ? null : doc.getDate(date);
-    }
-
-    public List<Patent> load(int first, int pageSize, String sortField, int sortOrder, Map<String, String> filters) {
+    public PatentPage loadPage(Project project, boolean blacklistedFlag, Boolean completedFlag,
+            int first, int pageSize, String sortField, int sortOrder,
+            Map<String, String> filters) {
         Query<Patent> query = ds.find(Patent.class)
                 .filter(
-                        eq("project", this.currentProject),
-                        eq("blacklisted", Boolean.TRUE.equals(this.blacklisted)));
-        if (this.completed != null) {
-            query.filter(eq("completed", this.completed));
+                        eq("project", project),
+                        eq("blacklisted", blacklistedFlag));
+        if (completedFlag != null) {
+            query.filter(eq("completed", completedFlag));
         }
         applyContainsFilters(query, filters);
-        setRowCount((int) query.count());
+        long total = query.count();
 
         FindOptions options = new FindOptions().skip(first).limit(pageSize);
         applySort(options, sortField, sortOrder);
@@ -203,47 +158,7 @@ public class PatentRepository {
                 "publicationDate", "publicationNumber", "applicationDate", "applicationNumber",
                 "applicants", "inventors",
                 "blacklisted", "presentationFile", "patentInfo");
-        return query.iterator(options).toList();
-    }
-
-    public List<Patent> loadApplicantDocs(int first, int pageSize, String sortField, int sortOrder,
-            Map<String, String> filters, String name) {
-        Query<Patent> query = ds.find(Patent.class)
-                .filter(
-                        eq("project", this.currentProject),
-                        eq("applicants.name", name));
-        applyContainsFilters(query, filters);
-        setRowCount((int) query.count());
-
-        FindOptions options = new FindOptions().skip(first).limit(pageSize);
-        applySort(options, sortField, sortOrder);
-        options.projection().include("titleSelect", "applicationNumber", "applicants", "inventors");
-        return query.iterator(options).toList();
-    }
-
-    public List<Patent> loadInventorDocs(int first, int pageSize, String sortField, int sortOrder,
-            Map<String, String> filters, String name) {
-        Query<Patent> query = ds.find(Patent.class)
-                .filter(
-                        eq("project", this.currentProject),
-                        eq("inventors.name", name));
-        applyContainsFilters(query, filters);
-        setRowCount((int) query.count());
-
-        FindOptions options = new FindOptions().skip(first).limit(pageSize);
-        applySort(options, sortField, sortOrder);
-        options.projection().include("titleSelect", "applicationNumber", "applicants", "inventors");
-        return query.iterator(options).toList();
-    }
-
-    public List<Patent> loadBrazilian(int first, int pageSize, String sortField, int sortOrder,
-            Map<String, String> filters) {
-        PatentPage page = loadBrazilianPage(
-                this.currentProject,
-                Boolean.TRUE.equals(this.blacklisted),
-                first, pageSize, sortField, sortOrder, filters);
-        setRowCount((int) page.total());
-        return page.content();
+        return new PatentPage(query.iterator(options).toList(), total);
     }
 
     public PatentPage loadBrazilianPage(Project project, boolean blacklistedFlag,
@@ -289,7 +204,7 @@ public class PatentRepository {
         return extractRefId(raw.get("project"));
     }
 
-    private static String extractRefId(Object ref) {
+    public static String extractRefId(Object ref) {
         if (ref == null) {
             return null;
         }
@@ -329,43 +244,6 @@ public class PatentRepository {
         } else {
             options.sort(dev.morphia.query.Sort.ascending(sortField));
         }
-    }
-
-    public Project getCurrentProject() {
-        return currentProject;
-    }
-
-    public void setCurrentProject(Project currentProject) {
-        this.currentProject = currentProject;
-    }
-
-    public Boolean getCompleted() {
-        return completed;
-    }
-
-    public void setCompleted(Boolean completed) {
-        this.completed = completed;
-    }
-
-    public Boolean getBlacklisted() {
-        return blacklisted;
-    }
-
-    public void setBlacklisted(Boolean blacklisted) {
-        this.blacklisted = blacklisted;
-    }
-
-    public int getRowCount() {
-        if (rowCount == null) {
-            rowCount = (int) ds.find(Patent.class)
-                    .filter(eq("project", this.currentProject))
-                    .count();
-        }
-        return rowCount;
-    }
-
-    public void setRowCount(int rowCount) {
-        this.rowCount = rowCount;
     }
 
 }

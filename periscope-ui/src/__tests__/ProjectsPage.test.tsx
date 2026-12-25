@@ -84,4 +84,41 @@ describe('ProjectsPage', () => {
       );
     });
   });
+
+  it('displays observer load error and save errors inside the modal', async () => {
+    vi.mocked(referenceApi.listReferenceUsers).mockRejectedValueOnce(new Error('Directory unavailable'));
+    vi.mocked(projectsApi.createProject).mockRejectedValueOnce(new Error('Duplicate title'));
+
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <I18nProvider initialLocale="pt-BR">
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects']}>
+            <Routes>
+              <Route path="/projects" element={<ProjectsPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('project-create')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('project-create'));
+    const form = screen.getByTestId('project-form');
+
+    await waitFor(() => {
+      expect(form).toHaveTextContent('Directory unavailable');
+    });
+
+    await user.type(screen.getByTestId('project-title'), 'Solar');
+    await user.click(screen.getByTestId('project-save'));
+
+    await waitFor(() => {
+      expect(form).toHaveTextContent('Falha ao salvar projeto.');
+    });
+  });
 });

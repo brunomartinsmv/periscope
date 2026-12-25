@@ -27,7 +27,10 @@ public class CorsFilter implements ContainerRequestFilter, ContainerResponseFilt
     private final List<String> allowedOrigins;
 
     public CorsFilter() {
-        String env = System.getenv("PERISCOPE_CORS_ORIGINS");
+        this(System.getenv("PERISCOPE_CORS_ORIGINS"));
+    }
+
+    CorsFilter(String env) {
         if (env == null || env.isBlank()) {
             allowedOrigins = List.of(DEFAULT_ORIGIN);
         } else {
@@ -49,11 +52,15 @@ public class CorsFilter implements ContainerRequestFilter, ContainerResponseFilt
     public void filter(ContainerRequestContext requestContext,
                        ContainerResponseContext responseContext) throws IOException {
         String origin = requestContext.getHeaderString("Origin");
-        if (origin != null && isAllowed(origin)) {
-            responseContext.getHeaders().putSingle("Access-Control-Allow-Origin", origin);
-            responseContext.getHeaders().putSingle("Vary", "Origin");
-            responseContext.getHeaders().putSingle("Access-Control-Allow-Credentials", "true");
-        } else if (origin == null && allowedOrigins.size() == 1) {
+        if (origin != null) {
+            if (isExplicitlyAllowed(origin)) {
+                responseContext.getHeaders().putSingle("Access-Control-Allow-Origin", origin);
+                responseContext.getHeaders().putSingle("Vary", "Origin");
+                responseContext.getHeaders().putSingle("Access-Control-Allow-Credentials", "true");
+            } else if (allowedOrigins.contains("*")) {
+                responseContext.getHeaders().putSingle("Access-Control-Allow-Origin", "*");
+            }
+        } else if (allowedOrigins.size() == 1) {
             responseContext.getHeaders().putSingle("Access-Control-Allow-Origin", allowedOrigins.get(0));
         }
         responseContext.getHeaders().putSingle("Access-Control-Allow-Methods", ALLOW_METHODS);
@@ -62,10 +69,7 @@ public class CorsFilter implements ContainerRequestFilter, ContainerResponseFilt
         responseContext.getHeaders().putSingle("Access-Control-Max-Age", "86400");
     }
 
-    private boolean isAllowed(String origin) {
-        if (allowedOrigins.contains("*")) {
-            return true;
-        }
-        return allowedOrigins.contains(origin);
+    private boolean isExplicitlyAllowed(String origin) {
+        return !"*".equals(origin) && allowedOrigins.contains(origin);
     }
 }

@@ -7,8 +7,6 @@ import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 
-import br.ufmt.periscope.report.ChartSeries;
-
 import br.ufmt.periscope.model.Project;
 import br.ufmt.periscope.repository.ClassificationRepository;
 import br.ufmt.periscope.util.Filters;

@@ -121,8 +121,15 @@ class ReportResourceTest {
                 pid, 10, "section", "IPC", null, "2020-01-01", "2024-12-31", true, secCtx);
         assertThat(ipcSection.items().get(0).description()).isEqualTo("Eletricidade");
 
-        assertThat(resource.applicationDate(pid, null, null, false, secCtx).name()).isEqualTo("application-date");
-        assertThat(resource.publicationDate(pid, null, null, false, secCtx).name()).isEqualTo("publication-date");
+        ReportDTO appDate = resource.applicationDate(pid, null, null, false, secCtx);
+        assertThat(appDate.name()).isEqualTo("application-date");
+        assertThat(appDate.items().get(0).key()).isEqualTo("2024");
+        assertThat(appDate.items().get(0).value()).isEqualTo(4);
+
+        ReportDTO pubDate = resource.publicationDate(pid, null, null, false, secCtx);
+        assertThat(pubDate.name()).isEqualTo("publication-date");
+        assertThat(pubDate.items().get(0).key()).isEqualTo("2024");
+        assertThat(pubDate.items().get(0).value()).isEqualTo(4);
         assertThat(resource.priorityCountry(pid, 10, null, null, null, false, secCtx).items().get(0).key()).isEqualTo("BR");
 
         ReportDTO priDate = resource.priorityDate(pid, null, null, false, secCtx);
@@ -163,5 +170,10 @@ class ReportResourceTest {
         assertThat(docs.content().get(0).title()).isEqualTo("BR PATENT");
         assertThat(resource.listApplicants(pid, "AC", secCtx)).containsExactly("ACME");
         assertThat(resource.listInventors(pid, "AD", secCtx)).containsExactly("ADA");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> resource.docsNationalPriority(pid, 107374183, 20, null, secCtx))
+                .isInstanceOf(br.ufmt.periscope.api.ApiException.class)
+                .satisfies(ex -> assertThat(((br.ufmt.periscope.api.ApiException) ex).getStatus()).isEqualTo(400));
     }
 }

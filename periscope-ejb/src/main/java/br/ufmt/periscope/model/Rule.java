@@ -3,10 +3,8 @@ package br.ufmt.periscope.model;
 import dev.morphia.annotations.Entity;
 import dev.morphia.annotations.Id;
 import dev.morphia.annotations.Reference;
-import dev.morphia.annotations.Transient;
 import java.io.Serializable;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import org.bson.types.ObjectId;
 
@@ -26,11 +24,6 @@ public class Rule implements Serializable {
 
     private ApplicantType nature;
     private RuleType type;
-
-    @Transient
-    private List<Applicant> appSugestions;
-    @Transient
-    private List<Inventor> invSugestions;
 
     @Reference
     private Project project;
@@ -124,22 +117,6 @@ public class Rule implements Serializable {
 
     public void setProject(Project project) {
         this.project = project;
-    }
-
-    public List<Applicant> getAppSugestions() {
-        return appSugestions;
-    }
-
-    public void setAppSugestions(List<Applicant> appSugestions) {
-        this.appSugestions = appSugestions;
-    }
-
-    public List<Inventor> getInvSugestions() {
-        return invSugestions;
-    }
-
-    public void setInvSugestions(List<Inventor> invSugestions) {
-        this.invSugestions = invSugestions;
     }
 
 }

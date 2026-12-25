@@ -3,6 +3,7 @@ package br.ufmt.periscope.api.resource;
 import br.ufmt.periscope.api.ApiException;
 import br.ufmt.periscope.api.dto.UserDTO;
 import br.ufmt.periscope.api.dto.UserRequest;
+import br.ufmt.periscope.api.security.TokenRevocationStore;
 import br.ufmt.periscope.model.User;
 import br.ufmt.periscope.model.UserLevel;
 import br.ufmt.periscope.security.PasswordHasher;
@@ -40,6 +41,9 @@ public class UserResource {
 
     @Inject
     private Datastore ds;
+
+    @Inject
+    private TokenRevocationStore revocationStore;
 
     @GET
     @Operation(summary = "Listar usuários")
@@ -80,6 +84,8 @@ public class UserResource {
             throw ApiException.badRequest("Body is required");
         }
         User user = find(id);
+        String previousUsername = user.getUsername();
+        boolean passwordChanged = request.password() != null && !request.password().isBlank();
         if (request.username() != null && !request.username().isBlank()) {
             User other = ds.find(User.class).filter(eq("username", request.username().trim())).first();
             if (other != null && !other.getId().equals(user.getId())) {
@@ -88,7 +94,16 @@ public class UserResource {
             user.setUsername(request.username().trim());
         }
         apply(user, request, false);
+        if (passwordChanged) {
+            user.setTokenVersion(user.getTokenVersion() + 1L);
+        }
         ds.save(user);
+        if (passwordChanged && revocationStore != null) {
+            revocationStore.revokeAllForUserBeforeVersion(user.getUsername(), user.getTokenVersion());
+            if (previousUsername != null && !previousUsername.equals(user.getUsername())) {
+                revocationStore.revokeAllForUserBeforeVersion(previousUsername, user.getTokenVersion());
+            }
+        }
         return UserDTO.from(user);
     }
 

@@ -50,8 +50,7 @@ public class JwtAuthFilter implements ContainerRequestFilter {
             }
             final String username = claims.subject();
             final String role = normalizeRole(claims.userLevel());
-            requestContext.setProperty("jwt.username", username);
-            requestContext.setProperty("jwt.userLevel", role);
+            final SecurityContext originalContext = requestContext.getSecurityContext();
             requestContext.setProperty(CLAIMS_PROPERTY, claims);
             requestContext.setSecurityContext(new SecurityContext() {
                 @Override
@@ -73,8 +72,7 @@ public class JwtAuthFilter implements ContainerRequestFilter {
 
                 @Override
                 public boolean isSecure() {
-                    return requestContext.getSecurityContext() != null
-                            && requestContext.getSecurityContext().isSecure();
+                    return originalContext != null && originalContext.isSecure();
                 }
 
                 @Override

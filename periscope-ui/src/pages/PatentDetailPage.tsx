@@ -8,6 +8,7 @@ import { ErrorAlert, Loading, SuccessAlert } from '../components/Feedback';
 import { useI18n } from '../i18n/useI18n';
 import type { Patent, PatentUpdateRequest } from '../types';
 import { ApiError } from '../types';
+import { parseListInput } from '../utils/format';
 
 function toDateInput(value: string | null | undefined): string {
   if (!value) return '';
@@ -65,13 +66,6 @@ function toForm(patent: Patent): PatentEditFormState {
   };
 }
 
-function parseLines(raw: string): string[] {
-  return raw
-    .split(/[\n;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
 function PatentEditForm({
   patent,
   projectId,
@@ -107,8 +101,8 @@ function PatentEditForm({
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean),
-        applicants: parseLines(form.applicantsText),
-        inventors: parseLines(form.inventorsText),
+        applicants: parseListInput(form.applicantsText),
+        inventors: parseListInput(form.inventorsText),
         priorities: form.priorities.filter(
           (p) => p.value.trim() || p.countryAcronym.trim() || p.date.trim(),
         ),
@@ -117,7 +111,9 @@ function PatentEditForm({
       };
       return patentsApi.updatePatent(patent.id, payload);
     },
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      setForm(toForm(updated));
+      queryClient.setQueryData(['patent', patent.id], updated);
       void queryClient.invalidateQueries({ queryKey: ['patent', patent.id] });
       void queryClient.invalidateQueries({ queryKey: ['patents', projectId] });
       setFeedback(t('patents.updated'));
@@ -151,6 +147,16 @@ function PatentEditForm({
       setError(err instanceof ApiError ? err.message : t('patents.uploadError'));
     },
   });
+
+  async function handleDownload(fileId: string, filename: string) {
+    setError(null);
+    try {
+      await downloadFile(fileId, filename);
+    } catch (err: unknown) {
+      setFeedback(null);
+      setError(err instanceof Error ? err.message : t('patents.loadError'));
+    }
+  }
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -416,7 +422,7 @@ function PatentEditForm({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => void downloadFile(patent.presentationFileId!, 'presentation')}
+                  onClick={() => void handleDownload(patent.presentationFileId!, 'presentation')}
                 >
                   {t('patents.downloadPresentation')}
                 </button>
@@ -432,6 +438,7 @@ function PatentEditForm({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) uploadMutation.mutate({ file: f, kind: 'presentation' });
+                e.target.value = '';
               }}
             />
           </div>
@@ -442,7 +449,7 @@ function PatentEditForm({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => void downloadFile(patent.patentInfoFileId!, 'patent-info')}
+                  onClick={() => void handleDownload(patent.patentInfoFileId!, 'patent-info')}
                 >
                   {t('patents.downloadInfo')}
                 </button>
@@ -458,6 +465,7 @@ function PatentEditForm({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) uploadMutation.mutate({ file: f, kind: 'patentInfo' });
+                e.target.value = '';
               }}
             />
           </div>

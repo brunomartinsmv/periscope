@@ -2,7 +2,8 @@ package br.ufmt.periscope.indexer.resources.analysis;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
 
 import org.apache.lucene.analysis.TokenFilter;
 import org.apache.lucene.analysis.TokenStream;
@@ -10,76 +11,113 @@ import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.analysis.tokenattributes.OffsetAttribute;
 
 /**
- *Class to generate Token-Sensitive Signatures for finding candidates faster
+ * Class to generate Token-Sensitive Signatures for finding candidates faster
  *
  * @author horgun
- *
  */
 public final class DataSignaturesTokenFilter extends TokenFilter {
-    
-    public class Signature {
-        private String value;
-        private int tid;
-        
-        public Signature(String value, int tid){
+
+    static final class Signature {
+        private final String value;
+        private final int tid;
+
+        Signature(String value, int tid) {
             this.value = value;
             this.tid = tid;
         }
 
-        public String getValue() {
+        String getValue() {
             return value;
         }
 
-        public void setValue(String value) {
-            this.value = value;
-        }
-
-        public int getTid() {
+        int getTid() {
             return tid;
-        }
-
-        public void setTid(int tid) {
-            this.tid = tid;
         }
 
         @Override
         public String toString() {
-            return value + tid; //To change body of generated methods, choose Tools | Templates.
+            return value + tid;
         }
 
         @Override
         public boolean equals(Object obj) {
-            Signature s = (Signature) obj;
-            return s.getValue().equals(this.getValue()) && s.getTid() == this.getTid();
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof Signature other)) {
+                return false;
+            }
+            return tid == other.tid && Objects.equals(value, other.value);
         }
-        
-        
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(value, tid);
+        }
     }
 
-    private final StringBuilder sb = new StringBuilder();
     private final CharTermAttribute termAtt = addAttribute(CharTermAttribute.class);
     private final OffsetAttribute offsetAtt = addAttribute(OffsetAttribute.class);
     private final float editSimilarityThreshold = 0.75f;
     private final float tokenThreshold = 0.7f;
-    private ArrayList<String> substrings = new ArrayList();
-    private ArrayList<Signature> signatures = new ArrayList();
+    private final ArrayList<String> substrings = new ArrayList<>();
+    private final ArrayList<Signature> signatures = new ArrayList<>();
     private int tokenNumber = 0;
     private boolean consumed = false;
     private String tokenSet = "";
     /** Monotonic offset cursor required by Lucene 9+ IndexWriter. */
     private int nextOffset = 0;
-    /**
-     * The default constructor of TokenFilter
-     * @param input the input TokenStream
-     */
+
     protected DataSignaturesTokenFilter(TokenStream input) {
         super(input);
     }
 
+    static void addSubstringSignatures(List<Signature> signatures, String substring, int tokenNumber) {
+        Signature exact = new Signature(substring, tokenNumber);
+        if (!signatures.contains(exact)) {
+            signatures.add(exact);
+        }
+        if (substring.length() < 2) {
+            return;
+        }
+        for (int i = 0; i < substring.length(); i++) {
+            String deleted = substring.substring(0, i) + substring.substring(i + 1);
+            Signature sig = new Signature(deleted, tokenNumber);
+            if (!signatures.contains(sig)) {
+                signatures.add(sig);
+            }
+        }
+    }
+
+    static void sortAndPruneSignatures(List<Signature> signatures, String tokenSet, float threshold) {
+        signatures.sort((o1, o2) -> {
+            if (o1.getValue().equals(o2.getValue())) {
+                return Integer.compare(o2.getTid(), o1.getTid());
+            }
+            return o2.getValue().compareTo(o1.getValue());
+        });
+
+        String[] tokenSetTokens = tokenSet.split(" ");
+        float c = threshold * tokenSetTokens.length;
+
+        List<Integer> tids = new ArrayList<>();
+        List<Signature> remover = new ArrayList<>();
+        for (Signature s : signatures) {
+            if (!tids.contains(s.getTid())) {
+                tids.add(s.getTid());
+                if (tids.size() >= c) {
+                    break;
+                }
+            }
+            remover.add(s);
+        }
+        signatures.removeAll(remover);
+    }
+
     @Override
     public final boolean incrementToken() throws IOException {
-        if (!consumed){
-            while (substrings.isEmpty() && input.incrementToken()){
+        if (!consumed) {
+            while (substrings.isEmpty() && input.incrementToken()) {
                 tokenSet += termAtt.toString() + " ";
                 consumed = true;
                 tokenNumber++;
@@ -87,105 +125,62 @@ public final class DataSignaturesTokenFilter extends TokenFilter {
                 int endLength = (int) Math.ceil(termAtt.toString().length() / editSimilarityThreshold);
 
                 //Generate substrings
-                for (int i = startLength; i <= endLength; i++){
+                for (int i = startLength; i <= endLength; i++) {
 
-                    int maxEditDistThresh = (int) Math.floor(((1 - editSimilarityThreshold)/editSimilarityThreshold) * i);
-                    int partitions = (int) Math.ceil((maxEditDistThresh + 1)/2.0);
+                    int maxEditDistThresh = (int) Math.floor(((1 - editSimilarityThreshold) / editSimilarityThreshold) * i);
+                    int partitions = (int) Math.ceil((maxEditDistThresh + 1) / 2.0);
                     int editDistThresh = (int) Math.floor((1 - editSimilarityThreshold) * Integer.max(termAtt.toString().length(), i));
-                    int l = (int) Math.floor(i/partitions);//tamanho de t' / d
+                    int l = (int) Math.floor(i / partitions);//tamanho de t' / d
 
                     //Case 1 - the first partition
-                    for (int j = l-2; j <= l; j++){// [v-1, v+1]
+                    for (int j = l - 2; j <= l; j++) {// [v-1, v+1]
 
-                        int minEditDist = Math.abs((j) - (l-1)) + Math.abs((termAtt.toString().length()-1 -j) - (i-1 -l));
-                        if (j+1 < termAtt.toString().length() && minEditDist <= editDistThresh && !substrings.contains(termAtt.toString().substring(0, j+1)))
-                            substrings.add(termAtt.toString().substring(0, j+1));
+                        int minEditDist = Math.abs((j) - (l - 1)) + Math.abs((termAtt.toString().length() - 1 - j) - (i - 1 - l));
+                        if (j + 1 < termAtt.toString().length() && minEditDist <= editDistThresh && !substrings.contains(termAtt.toString().substring(0, j + 1)))
+                            substrings.add(termAtt.toString().substring(0, j + 1));
                     }
 
                     //Case 2 - the last partition
                     int lastPartitionSize = i - ((partitions - 1) * l);
-                    for (int j = termAtt.toString().length() - lastPartitionSize - 1; j <= termAtt.toString().length() - lastPartitionSize +1; j++){//[v-1, v+1]
+                    for (int j = termAtt.toString().length() - lastPartitionSize - 1; j <= termAtt.toString().length() - lastPartitionSize + 1; j++) {//[v-1, v+1]
 
-                        int minEditDist = Math.abs((termAtt.toString().length()-1 - j) - ((i-1)- ((partitions - 1) * l))) + Math.abs(j-((partitions - 1) * l));
+                        int minEditDist = Math.abs((termAtt.toString().length() - 1 - j) - ((i - 1) - ((partitions - 1) * l))) + Math.abs(j - ((partitions - 1) * l));
                         if (j >= 0 && minEditDist <= editDistThresh && !substrings.contains(termAtt.toString().substring(j, termAtt.toString().length())))
                             substrings.add(termAtt.toString().substring(j, termAtt.toString().length()));
                     }
 
                     //Case 3 - the middle partitions
-                    for (int j = l; j < ((partitions - 1) * l); j += l){
+                    for (int j = l; j < ((partitions - 1) * l); j += l) {
 
-                        for (int k = j - editDistThresh; k <= j + editDistThresh; k++){
+                        for (int k = j - editDistThresh; k <= j + editDistThresh; k++) {
                             if (k < 0)
                                 continue;
-                            
-                            //for minimal edit distance pruning
-                            
-                            int minEditDist1 = Math.abs(((k+l-2)-k) - ((j+l-1)-j)) + Math.abs(k-j) + Math.abs((termAtt.toString().length() -(k+l-2)) - (i -(j+l-1)));
-                            int minEditDist2 = Math.abs(((k+l-1)-k) - ((j+l-1)-j)) + Math.abs(k-j) + Math.abs((termAtt.toString().length() -(k+l-1)) - (i -(j+l-1)));
-                            int minEditDist3 = Math.abs(((k+l)-k) - ((j+l-1)-j)) + Math.abs(k-j) + Math.abs((termAtt.toString().length() -(k+l)) - (i -(j+l-1)));
 
-                            if (k + l - 2 < termAtt.toString().length() && minEditDist1 <= editDistThresh && k <= (j+editDistThresh-(2*j/l)) && k >= (j-(editDistThresh - (2*j/l))) && !substrings.contains(termAtt.toString().substring(k, k + l - 1)))
+                            int minEditDist1 = Math.abs(((k + l - 2) - k) - ((j + l - 1) - j)) + Math.abs(k - j) + Math.abs((termAtt.toString().length() - (k + l - 2)) - (i - (j + l - 1)));
+                            int minEditDist2 = Math.abs(((k + l - 1) - k) - ((j + l - 1) - j)) + Math.abs(k - j) + Math.abs((termAtt.toString().length() - (k + l - 1)) - (i - (j + l - 1)));
+                            int minEditDist3 = Math.abs(((k + l) - k) - ((j + l - 1) - j)) + Math.abs(k - j) + Math.abs((termAtt.toString().length() - (k + l)) - (i - (j + l - 1)));
+
+                            if (k + l - 2 < termAtt.toString().length() && minEditDist1 <= editDistThresh && k <= (j + editDistThresh - (2 * j / l)) && k >= (j - (editDistThresh - (2 * j / l))) && !substrings.contains(termAtt.toString().substring(k, k + l - 1)))
                                 substrings.add(termAtt.toString().substring(k, k + l - 1));
-                            if (k + l - 1 < termAtt.toString().length() && minEditDist2 <= editDistThresh && k <= (j+editDistThresh-(2*j/l)) && k >= (j-(editDistThresh - (2*j/l))) && !substrings.contains(termAtt.toString().substring(k, k + l)))
+                            if (k + l - 1 < termAtt.toString().length() && minEditDist2 <= editDistThresh && k <= (j + editDistThresh - (2 * j / l)) && k >= (j - (editDistThresh - (2 * j / l))) && !substrings.contains(termAtt.toString().substring(k, k + l)))
                                 substrings.add(termAtt.toString().substring(k, k + l));
-                            if (k + l < termAtt.toString().length() && minEditDist3 <= editDistThresh && k <= (j+editDistThresh-(2*j/l)) && k >= (j-(editDistThresh - (2*j/l))) && !substrings.contains(termAtt.toString().substring(k, k + l +1)))
-                                substrings.add(termAtt.toString().substring(k, k + l +1));
+                            if (k + l < termAtt.toString().length() && minEditDist3 <= editDistThresh && k <= (j + editDistThresh - (2 * j / l)) && k >= (j - (editDistThresh - (2 * j / l))) && !substrings.contains(termAtt.toString().substring(k, k + l + 1)))
+                                substrings.add(termAtt.toString().substring(k, k + l + 1));
                         }
                     }
                 }
 
-                //Generate 0 and 1 deletions signatures from substrings
                 for (String substring : substrings) {
-                    if (!signatures.contains(new Signature(substring, tokenNumber)))
-                        signatures.add(new Signature(substring, tokenNumber));//0 deletion
-                    for (int i = 0; i < substring.length(); i++){//1 deletion
-                        if (i == 0 && substring.length() >= 2 && !signatures.contains(new Signature(substring.substring(1), tokenNumber)))
-                            signatures.add(new Signature(substring.substring(1), tokenNumber));
-                        else if (i == 1 && substring.length() == 2 && !signatures.contains(new Signature(substring.substring(0, 1), tokenNumber)))
-                            signatures.add(new Signature(substring.substring(0, 1), tokenNumber));
-                        else if (!signatures.contains(new Signature(substring.substring(0, i) + substring.substring(i+1), tokenNumber)))
-                            signatures.add(new Signature(substring.substring(0, i) + substring.substring(i+1), tokenNumber));
-                    }
+                    addSubstringSignatures(signatures, substring, tokenNumber);
                 }
-
 
                 substrings.clear();
             }
-            
+
             tokenSet = tokenSet.trim();
-            
-            //sort
-            signatures.sort(new Comparator<Signature>() {//for sorted insertion
-                @Override
-                public int compare(Signature o1, Signature o2) {
-                    if (o1.getValue().equals(o2.getValue())){
-                        return o1.getTid() < o2.getTid() ? 1 : (o1.getTid() > o2.getTid() ? -1 : 0);//I've inverted the sorting
-                    }
-                    else{
-                        return -1 * o1.getValue().compareTo(o2.getValue());// * (-1) to invert sorting
-                    }
-                }
-            });
-            
-            //Token-Sensitive Signature Algorithm
-            String tokenSetTokens[] = tokenSet.split(" ");
-            float c = tokenThreshold * tokenSetTokens.length;
-            
-            ArrayList<Integer> tids = new ArrayList();
-            ArrayList<Signature> remover = new ArrayList();
-            for (Signature s : signatures){
-                if (!tids.contains(s.getTid())){
-                    tids.add(s.getTid());
-                    if (tids.size() >= c)
-                        break;
-                }
-                remover.add(s);
-            }
-            
-            signatures.removeAll(remover);
-            
+            sortAndPruneSignatures(signatures, tokenSet, tokenThreshold);
         }
-        if (consumed && !signatures.isEmpty()){
+        if (consumed && !signatures.isEmpty()) {
             Signature s = signatures.remove(0);
             termAtt.setEmpty();
             // Signatures are emitted in reverse-sorted order, so original
@@ -197,19 +192,18 @@ public final class DataSignaturesTokenFilter extends TokenFilter {
             termAtt.append(s.getValue());
             return true;
         }
-        
-        substrings.clear();
-        signatures.clear();
-        consumed = false;
-        tokenNumber = 0;
-        tokenSet = "";
-        nextOffset = 0;
+
+        clearState();
         return false;
     }
 
     @Override
     public void reset() throws IOException {
         super.reset();
+        clearState();
+    }
+
+    private void clearState() {
         substrings.clear();
         signatures.clear();
         consumed = false;
@@ -217,6 +211,4 @@ public final class DataSignaturesTokenFilter extends TokenFilter {
         tokenSet = "";
         nextOffset = 0;
     }
-
-    
 }

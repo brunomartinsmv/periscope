@@ -11,15 +11,7 @@ import { Pagination } from '../components/Pagination';
 import { useI18n } from '../i18n/useI18n';
 import type { PatentCreateRequest } from '../types';
 import { ApiError } from '../types';
-
-function formatDate(value: string | null, locale: string): string {
-  if (!value) return '—';
-  try {
-    return new Date(value).toLocaleDateString(locale);
-  } catch {
-    return value;
-  }
-}
+import { formatUtcDate, parseListInput } from '../utils/format';
 
 interface CreatePatentFormState {
   title: string;
@@ -49,13 +41,6 @@ const emptyCreateForm: CreatePatentFormState = {
   inventorsText: '',
 };
 
-function parseListInput(raw: string): string[] {
-  return raw
-    .split(/[\n;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
 export function PatentsPage() {
   const { id: projectId = '' } = useParams();
   const queryClient = useQueryClient();
@@ -70,6 +55,7 @@ export function PatentsPage() {
   const [form, setForm] = useState<CreatePatentFormState>(emptyCreateForm);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const size = 20;
 
   const projectQuery = useQuery({
@@ -106,9 +92,10 @@ export function PatentsPage() {
       setForm(emptyCreateForm);
       setFeedback(t('patents.created'));
       setError(null);
+      setModalError(null);
     },
     onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : t('patents.createError'));
+      setModalError(err instanceof ApiError ? err.message : t('patents.createError'));
     },
   });
 
@@ -118,8 +105,10 @@ export function PatentsPage() {
       void queryClient.invalidateQueries({ queryKey: ['patents', projectId] });
       void queryClient.invalidateQueries({ queryKey: ['project', projectId] });
       setFeedback(t('patents.deleted'));
+      setError(null);
     },
     onError: (err: unknown) => {
+      setFeedback(null);
       setError(err instanceof ApiError ? err.message : t('patents.deleteError'));
     },
   });
@@ -127,7 +116,7 @@ export function PatentsPage() {
   function onCreateSubmit(e: FormEvent) {
     e.preventDefault();
     if (!form.title.trim() || (!form.publicationNumber.trim() && !form.applicationNumber.trim())) {
-      setError(t('patents.validationRequired'));
+      setModalError(t('patents.validationRequired'));
       return;
     }
     createMutation.mutate({
@@ -165,7 +154,7 @@ export function PatentsPage() {
             data-testid="patent-create"
             onClick={() => {
               setForm(emptyCreateForm);
-              setError(null);
+              setModalError(null);
               setCreateOpen(true);
             }}
           >
@@ -268,7 +257,7 @@ export function PatentsPage() {
                       </td>
                       <td>
                         <div>{patent.publicationNumber || '—'}</div>
-                        <div className="muted">{formatDate(patent.publicationDate, locale)}</div>
+                        <div className="muted">{formatUtcDate(patent.publicationDate, locale)}</div>
                       </td>
                       <td>{patent.applicationCountry || '—'}</td>
                       <td>{patent.mainClassification || '—'}</td>
@@ -318,6 +307,7 @@ export function PatentsPage() {
 
       <Modal title={t('patents.new')} open={createOpen} onClose={() => setCreateOpen(false)} wide>
         <form className="form-grid" onSubmit={onCreateSubmit} data-testid="patent-create-form">
+          {modalError && <ErrorAlert message={modalError} />}
           <div className="field">
             <label htmlFor="new-patent-title">{t('patents.field.title')}</label>
             <input

@@ -40,13 +40,7 @@ class DPMAPatentImporterTest {
 
     @BeforeEach
     void stubCountries() {
-        when(countryRepository.getCountryByAcronym(anyString())).thenAnswer(inv -> {
-            String ac = inv.getArgument(0);
-            if (ac != null && ac.toUpperCase().startsWith("DE")) {
-                return de;
-            }
-            return de;
-        });
+        when(countryRepository.getCountryByAcronym(anyString())).thenReturn(de);
     }
 
     @Test
@@ -102,6 +96,35 @@ class DPMAPatentImporterTest {
     @Test
     void providerIsDpma() {
         assertThat(importer.provider()).isEqualTo("DPMA");
+    }
+
+    @Test
+    void handlesEmptyStreamAndMalformedRowsSafely() {
+        assertThat(importer.initWithStream(new ByteArrayInputStream(new byte[0]))).isFalse();
+
+        String badFirstRow = ""
+                + "DPMA export v1\n"
+                + "PubNo; AppDate; PubDate; IPC; Inventors; Applicants; Title\n"
+                + "ONLY; THREE; COLS\n";
+        assertThat(importer.initWithStream(new ByteArrayInputStream(badFirstRow.getBytes(StandardCharsets.UTF_8)))).isFalse();
+
+        String mixedRows = ""
+                + "DPMA export v1\n"
+                + "PubNo; AppDate; PubDate; IPC; Inventors; Applicants; Title\n"
+                + "X; 15.01.2020; 10.06.2021; A01B1/00; Doe, D; Acme, D; XXXXXHi\n"
+                + "ONLY; THREE; COLS\n"
+                + "X; 15.01.2020; bad-date; A01B1/00; A, D; B, D; XXXXXTitle\n";
+        assertThat(importer.initWithStream(new ByteArrayInputStream(mixedRows.getBytes(StandardCharsets.UTF_8)))).isTrue();
+
+        List<Patent> nonNull = new ArrayList<>();
+        while (importer.hasNext()) {
+            Patent p = importer.next();
+            if (p != null) {
+                nonNull.add(p);
+            }
+        }
+        assertThat(nonNull).hasSize(1);
+        assertThat(nonNull.get(0).getTitleSelect()).isEqualTo("HI");
     }
 
     private static Country country(String acronym, String name) {

@@ -70,7 +70,12 @@ public class JwtService {
         String expHours = env.apply("PERISCOPE_JWT_EXPIRATION_HOURS");
         if (expHours != null && !expHours.isBlank()) {
             try {
-                expirationSeconds = Long.parseLong(expHours.trim()) * 3600L;
+                long hours = Long.parseLong(expHours.trim());
+                if (hours <= 0L || hours > Long.MAX_VALUE / 3600L) {
+                    LOG.warning("Invalid PERISCOPE_JWT_EXPIRATION_HOURS (must be > 0); using default 8h");
+                } else {
+                    expirationSeconds = hours * 3600L;
+                }
             } catch (NumberFormatException ignored) {
                 LOG.warning("Invalid PERISCOPE_JWT_EXPIRATION_HOURS; using default 8h");
             }
@@ -116,7 +121,7 @@ public class JwtService {
         if (token == null || token.isBlank()) {
             throw new IllegalArgumentException("Missing token");
         }
-        String[] parts = token.split("\\.");
+        String[] parts = token.split("\\.", -1);
         if (parts.length != 3) {
             throw new IllegalArgumentException("Malformed token");
         }
@@ -179,7 +184,11 @@ public class JwtService {
     private static Map<String, Object> decodeJsonMap(String base64Part, String label) {
         try {
             byte[] decoded = B64URL_DEC.decode(base64Part);
-            return MAPPER.readValue(decoded, MAP_TYPE);
+            Map<String, Object> parsed = MAPPER.readValue(decoded, MAP_TYPE);
+            if (parsed == null) {
+                throw new IllegalArgumentException("Malformed token " + label);
+            }
+            return parsed;
         } catch (IllegalArgumentException | IOException ex) {
             throw new IllegalArgumentException("Malformed token " + label, ex);
         }
@@ -211,10 +220,6 @@ public class JwtService {
             String jti,
             boolean mustChangePassword,
             long tokenVersion) {
-        public JwtClaims(String subject, String userLevel, long exp, long iat) {
-            this(subject, userLevel, exp, iat, null, false, 0L);
-        }
-
         public JwtClaims(String subject, String userLevel, long exp, long iat, String jti) {
             this(subject, userLevel, exp, iat, jti, false, 0L);
         }
