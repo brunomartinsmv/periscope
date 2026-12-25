@@ -78,23 +78,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build Periscope image (BuildKit + GHA cache)
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          load: true
-          tags: periscope:ci
-          cache-from: |
-            type=gha
-            type=gha,scope=e2e-ci
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || 'type=gha,mode=max,scope=e2e-ci' }}
 
       - name: Restore node_modules cache
         id: nm_cache
@@ -117,20 +108,34 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
 
-      # Start Mongo + WildFly in parallel with Playwright/npm setup so container boot
-      # overlaps with dependency installation and health check finishes immediately.
-      - name: Start stack and prepare Playwright in parallel
+      # Build the SPA + WAR on the runner using cached node_modules and ~/.m2 while pulling
+      # mongo:7 and WildFly and installing Playwright deps in parallel, then assemble only the
+      # WildFly runtime image (avoids repeating uncached npm ci + mvn go-offline inside Docker).
+      - name: Build WAR, prepare Playwright, and boot WildFly + Mongo in parallel
         env:
           NM_HIT: ${{ steps.nm_cache.outputs.cache-hit }}
           PW_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
         run: |
           set -uo pipefail
-          stack_log="$(mktemp)"
+          build_log="$(mktemp)"
+          mongo_log="$(mktemp)"
           pw_log="$(mktemp)"
 
           (
             set -euo pipefail
+            if [ "$NM_HIT" != "true" ]; then
+              (cd periscope-ui && npm ci --no-audit --no-fund)
+            fi
+            (cd periscope-ui && npm run build:war)
+            mvn -B -q package -DskipTests
+          ) >"$build_log" 2>&1 &
+          pid_build=$!
+
+          (
+            set -euo pipefail
             docker network create periscope-e2e
+            docker pull -q quay.io/wildfly/wildfly:34.0.1.Final-jdk21 &
+            pid_wf=$!
             docker run -d --name periscope-mongo --network periscope-e2e mongo:7
             for i in $(seq 1 30); do
               if docker exec periscope-mongo mongosh --quiet --eval "db.adminCommand('ping').ok" | grep -q 1; then
@@ -138,32 +143,16 @@ jobs:
               fi
               sleep 1
             done
-            docker run -d --name periscope-app --network periscope-e2e -p 8080:8080 \
-              -e MONGODB_URI=mongodb://periscope-mongo:27017 \
-              -e MONGODB_DATABASE=Periscope \
-              -e PERISCOPE_JWT_SECRET=ci-e2e-jwt-secret-key-at-least-32-bytes! \
-              -e PERISCOPE_CORS_ORIGINS=http://localhost:8080 \
-              periscope:ci
-            for i in $(seq 1 40); do
-              code=$(curl -sf -o /tmp/health.json -w "%{http_code}" http://localhost:8080/periscope/rest/health || true)
-              if [ "$code" = "200" ] && grep -q '"status":"UP"' /tmp/health.json; then
-                cat /tmp/health.json
-                curl -sf -o /dev/null http://localhost:8080/openapi
-                curl -sf -o /dev/null http://localhost:8080/periscope/app/
-                exit 0
-              fi
-              sleep 2
-            done
-            docker logs periscope-app || true
-            exit 1
-          ) >"$stack_log" 2>&1 &
-          pid_stack=$!
+            wait "$pid_wf"
+          ) >"$mongo_log" 2>&1 &
+          pid_mongo=$!
 
           (
             set -euo pipefail
             cd periscope-ui
             if [ "$NM_HIT" != "true" ]; then
-              npm ci --no-audit --no-fund
+              # Wait for build subshell to finish npm ci before running playwright CLI
+              exit 0
             fi
             if [ "$PW_HIT" != "true" ]; then
               npx playwright install --with-deps chromium
@@ -173,23 +162,85 @@ jobs:
           ) >"$pw_log" 2>&1 &
           pid_pw=$!
 
-          rc_stack=0
-          wait "$pid_stack" || rc_stack=$?
+          rc_build=0
+          wait "$pid_build" || rc_build=$?
+          rc_mongo=0
+          wait "$pid_mongo" || rc_mongo=$?
           rc_pw=0
           wait "$pid_pw" || rc_pw=$?
 
-          echo "::group::Stack startup log (rc=$rc_stack)"
-          cat "$stack_log"
+          if [ "$NM_HIT" != "true" ] && [ "$rc_build" -eq 0 ]; then
+            (
+              set -euo pipefail
+              cd periscope-ui
+              if [ "$PW_HIT" != "true" ]; then
+                npx playwright install --with-deps chromium
+              else
+                npx playwright install-deps chromium
+              fi
+            ) >>"$pw_log" 2>&1 || rc_pw=$?
+          fi
+
+          echo "::group::WAR build log (rc=$rc_build)"
+          cat "$build_log"
+          echo "::endgroup::"
+          echo "::group::Mongo + WildFly image pull log (rc=$rc_mongo)"
+          cat "$mongo_log"
           echo "::endgroup::"
           echo "::group::Playwright setup log (rc=$rc_pw)"
           cat "$pw_log"
           echo "::endgroup::"
-          rm -f "$stack_log" "$pw_log"
+          rm -f "$build_log" "$mongo_log" "$pw_log"
 
-          if [ "$rc_stack" -ne 0 ] || [ "$rc_pw" -ne 0 ]; then
-            echo "::error::Setup failed (stack=$rc_stack, playwright=$rc_pw)."
+          if [ "$rc_build" -ne 0 ] || [ "$rc_mongo" -ne 0 ] || [ "$rc_pw" -ne 0 ]; then
+            echo "::error::Parallel E2E preparation failed (build=$rc_build, mongo=$rc_mongo, pw=$rc_pw)."
             exit 1
           fi
+
+          # Assemble the exact WildFly runtime stage with the freshly built WAR.
+          docker build -t periscope:ci -f - . <<'DOCKERFILE'
+          FROM quay.io/wildfly/wildfly:34.0.1.Final-jdk21
+          ENV MONGODB_URI=mongodb://mongodb:27017 \
+              MONGODB_DATABASE=Periscope \
+              PERISCOPE_DIR=/opt/periscope
+          USER root
+          RUN mkdir -p /opt/periscope && chown -R jboss:jboss /opt/periscope
+          USER jboss
+          RUN /opt/jboss/wildfly/bin/jboss-cli.sh --commands='\
+          embed-server --server-config=standalone.xml,\
+          try,/extension=org.wildfly.extension.microprofile.openapi-smallrye:read-resource,\
+          catch,/extension=org.wildfly.extension.microprofile.openapi-smallrye:add,\
+          finally,end-try,\
+          try,/subsystem=microprofile-openapi-smallrye:read-resource,\
+          catch,/subsystem=microprofile-openapi-smallrye:add,\
+          finally,end-try,\
+          stop-embedded-server'
+          USER root
+          COPY --chown=jboss:jboss periscope-web/target/periscope.war /opt/jboss/wildfly/standalone/deployments/periscope.war
+          USER jboss
+          EXPOSE 8080
+          CMD ["/opt/jboss/wildfly/bin/standalone.sh", "-b", "0.0.0.0"]
+          DOCKERFILE
+
+          docker run -d --name periscope-app --network periscope-e2e -p 8080:8080 \
+            -e MONGODB_URI=mongodb://periscope-mongo:27017 \
+            -e MONGODB_DATABASE=Periscope \
+            -e PERISCOPE_JWT_SECRET=ci-e2e-jwt-secret-key-at-least-32-bytes! \
+            -e PERISCOPE_CORS_ORIGINS=http://localhost:8080 \
+            periscope:ci
+
+          for i in $(seq 1 40); do
+            code=$(curl -sf -o /tmp/health.json -w "%{http_code}" http://localhost:8080/periscope/rest/health || true)
+            if [ "$code" = "200" ] && grep -q '"status":"UP"' /tmp/health.json; then
+              cat /tmp/health.json
+              curl -sf -o /dev/null http://localhost:8080/openapi
+              curl -sf -o /dev/null http://localhost:8080/periscope/app/
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs periscope-app || true
+          exit 1
 
       - name: Save Playwright Chromium cache
         if: steps.pw_cache.outputs.cache-hit != 'true'
