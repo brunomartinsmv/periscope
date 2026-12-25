@@ -82,11 +82,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Start MongoDB 7 in background
-        run: |
-          docker network create periscope-e2e
-          docker run -d --name periscope-mongo --network periscope-e2e mongo:7
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -96,23 +91,10 @@ jobs:
           context: .
           load: true
           tags: periscope:ci
-          cache-from: type=gha
-          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
-
-      - name: Start Periscope container
-        run: |
-          for i in $(seq 1 30); do
-            if docker exec periscope-mongo mongosh --quiet --eval "db.adminCommand('ping').ok" | grep -q 1; then
-              break
-            fi
-            sleep 1
-          done
-          docker run -d --name periscope-app --network periscope-e2e -p 8080:8080 \
-            -e MONGODB_URI=mongodb://periscope-mongo:27017 \
-            -e MONGODB_DATABASE=Periscope \
-            -e PERISCOPE_JWT_SECRET=ci-e2e-jwt-secret-key-at-least-32-bytes! \
-            -e PERISCOPE_CORS_ORIGINS=http://localhost:8080 \
-            periscope:ci
+          cache-from: |
+            type=gha
+            type=gha,scope=e2e-ci
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || 'type=gha,mode=max,scope=e2e-ci' }}
 
       - name: Restore node_modules cache
         id: nm_cache
@@ -120,11 +102,6 @@ jobs:
         with:
           path: periscope-ui/node_modules
           key: node-modules-${{ runner.os }}-node22-${{ hashFiles('periscope-ui/package-lock.json') }}
-
-      - name: Install UI dependencies
-        if: steps.nm_cache.outputs.cache-hit != 'true'
-        working-directory: periscope-ui
-        run: npm ci --no-audit --no-fund
 
       - name: Resolve Playwright version
         id: pw
@@ -140,13 +117,78 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ steps.pw.outputs.version }}
 
-      - name: Ensure Playwright Chromium is installed
-        working-directory: periscope-ui
+      # Start Mongo + WildFly in parallel with Playwright/npm setup so container boot
+      # overlaps with dependency installation and health check finishes immediately.
+      - name: Start stack and prepare Playwright in parallel
+        env:
+          NM_HIT: ${{ steps.nm_cache.outputs.cache-hit }}
+          PW_HIT: ${{ steps.pw_cache.outputs.cache-hit }}
         run: |
-          if [ "${{ steps.pw_cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install --with-deps chromium
-          else
-            npx playwright install-deps chromium
+          set -uo pipefail
+          stack_log="$(mktemp)"
+          pw_log="$(mktemp)"
+
+          (
+            set -euo pipefail
+            docker network create periscope-e2e
+            docker run -d --name periscope-mongo --network periscope-e2e mongo:7
+            for i in $(seq 1 30); do
+              if docker exec periscope-mongo mongosh --quiet --eval "db.adminCommand('ping').ok" | grep -q 1; then
+                break
+              fi
+              sleep 1
+            done
+            docker run -d --name periscope-app --network periscope-e2e -p 8080:8080 \
+              -e MONGODB_URI=mongodb://periscope-mongo:27017 \
+              -e MONGODB_DATABASE=Periscope \
+              -e PERISCOPE_JWT_SECRET=ci-e2e-jwt-secret-key-at-least-32-bytes! \
+              -e PERISCOPE_CORS_ORIGINS=http://localhost:8080 \
+              periscope:ci
+            for i in $(seq 1 40); do
+              code=$(curl -sf -o /tmp/health.json -w "%{http_code}" http://localhost:8080/periscope/rest/health || true)
+              if [ "$code" = "200" ] && grep -q '"status":"UP"' /tmp/health.json; then
+                cat /tmp/health.json
+                curl -sf -o /dev/null http://localhost:8080/openapi
+                curl -sf -o /dev/null http://localhost:8080/periscope/app/
+                exit 0
+              fi
+              sleep 2
+            done
+            docker logs periscope-app || true
+            exit 1
+          ) >"$stack_log" 2>&1 &
+          pid_stack=$!
+
+          (
+            set -euo pipefail
+            cd periscope-ui
+            if [ "$NM_HIT" != "true" ]; then
+              npm ci --no-audit --no-fund
+            fi
+            if [ "$PW_HIT" != "true" ]; then
+              npx playwright install --with-deps chromium
+            else
+              npx playwright install-deps chromium
+            fi
+          ) >"$pw_log" 2>&1 &
+          pid_pw=$!
+
+          rc_stack=0
+          wait "$pid_stack" || rc_stack=$?
+          rc_pw=0
+          wait "$pid_pw" || rc_pw=$?
+
+          echo "::group::Stack startup log (rc=$rc_stack)"
+          cat "$stack_log"
+          echo "::endgroup::"
+          echo "::group::Playwright setup log (rc=$rc_pw)"
+          cat "$pw_log"
+          echo "::endgroup::"
+          rm -f "$stack_log" "$pw_log"
+
+          if [ "$rc_stack" -ne 0 ] || [ "$rc_pw" -ne 0 ]; then
+            echo "::error::Setup failed (stack=$rc_stack, playwright=$rc_pw)."
+            exit 1
           fi
 
       - name: Save Playwright Chromium cache
@@ -155,21 +197,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ steps.pw_cache.outputs.cache-primary-key }}
-
-      - name: Wait for health, OpenAPI and SPA redirect
-        run: |
-          for i in $(seq 1 40); do
-            code=$(curl -sf -o /tmp/health.json -w "%{http_code}" http://localhost:8080/periscope/rest/health || true)
-            if [ "$code" = "200" ] && grep -q '"status":"UP"' /tmp/health.json; then
-              cat /tmp/health.json
-              curl -sf -o /dev/null http://localhost:8080/openapi
-              curl -sf -o /dev/null http://localhost:8080/periscope/app/
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs periscope-app || true
-          exit 1
 
       - name: Run Playwright E2E
         working-directory: periscope-ui
