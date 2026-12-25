@@ -18,6 +18,7 @@ import { ErrorAlert, Loading } from '../components/Feedback';
 import { Pagination } from '../components/Pagination';
 import { useI18n } from '../i18n/useI18n';
 import type { ReportName, ReportQueryParams } from '../types';
+import { formatUtcDate } from '../utils/format';
 
 const REPORT_NAMES: ReportName[] = [
   'main-applicant',
@@ -69,6 +70,7 @@ export function ReportsPage() {
   const { locale, t, natureLabel } = useI18n();
   const [report, setReport] = useState<ReportName>('main-applicant');
   const [limit, setLimit] = useState(15);
+  const [limitInput, setLimitInput] = useState('15');
   const [dateType, setDateType] = useState<'publication' | 'application'>('publication');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -177,6 +179,7 @@ export function ReportsPage() {
 
   function clearFilters() {
     setLimit(15);
+    setLimitInput('15');
     setDateType('publication');
     setStartDate('');
     setEndDate('');
@@ -279,8 +282,17 @@ export function ReportsPage() {
                   type="number"
                   min={1}
                   max={100}
-                  value={limit}
-                  onChange={(e) => setLimit(Math.max(1, Math.min(100, Number(e.target.value) || 10)))}
+                  value={limitInput}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setLimitInput(next);
+                    if (next.trim() === '') return;
+                    const parsed = Number(next);
+                    if (Number.isFinite(parsed) && parsed >= 1) {
+                      setLimit(Math.min(100, Math.floor(parsed)));
+                    }
+                  }}
+                  onBlur={() => setLimitInput(String(limit))}
                 />
               </div>
             )
@@ -458,9 +470,7 @@ export function ReportsPage() {
                             {p.title || t('patents.noTitle')}
                           </Link>
                         </td>
-                        <td>
-                          {p.publicationDate ? new Date(p.publicationDate).toLocaleDateString(locale) : '—'}
-                        </td>
+                        <td>{formatUtcDate(p.publicationDate, locale)}</td>
                         <td>{p.applicationNumber || '—'}</td>
                         <td>{p.mainClassification || '—'}</td>
                         <td className="muted">{(p.applicants || []).slice(0, 3).join(', ') || '—'}</td>

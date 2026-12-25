@@ -15,8 +15,6 @@ describe('ReportsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(referenceApi.listApplicantTypes).mockResolvedValue(['private.company']);
-    vi.mocked(reportsApi.autocompleteApplicants).mockResolvedValue(['ACME']);
-    vi.mocked(reportsApi.autocompleteInventors).mockResolvedValue(['ADA']);
     vi.mocked(reportsApi.getReport).mockImplementation(async (_pid, name) => {
       if (name === 'nature-applicant') {
         return {
@@ -98,6 +96,35 @@ describe('ReportsPage', () => {
     await user.selectOptions(select, 'docs-national-priority');
     await waitFor(() => {
       expect(screen.getByTestId('report-table')).toHaveTextContent('PATENTE BR');
+    });
+  });
+
+  it('allows clearing limit input and typing a single digit without snapping to 10', async () => {
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <I18nProvider initialLocale="pt-BR">
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects/proj-1/reports']}>
+            <Routes>
+              <Route path="/projects/:id/reports" element={<ReportsPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    const limitInput = screen.getByLabelText('Limite de itens') as HTMLInputElement;
+    await user.clear(limitInput);
+    expect(limitInput.value).toBe('');
+    await user.type(limitInput, '5');
+    expect(limitInput.value).toBe('5');
+    await waitFor(() => {
+      expect(reportsApi.getReport).toHaveBeenLastCalledWith(
+        'proj-1',
+        'main-applicant',
+        expect.objectContaining({ limit: 5 }),
+      );
     });
   });
 });

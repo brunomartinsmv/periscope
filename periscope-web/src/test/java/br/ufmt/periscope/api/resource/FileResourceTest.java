@@ -129,4 +129,63 @@ class FileResourceTest {
         Response response = resource.download(fileId.toString(), secCtx);
         assertThat(response.getStatus()).isEqualTo(200);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uploadPatentFileSavesViaDatastoreBeforeDeletingOldFileAndRollsBackOnFailure() throws Exception {
+        ObjectId patentId = new ObjectId();
+        ObjectId oldFileId = new ObjectId();
+        ObjectId newFileId = new ObjectId();
+
+        br.ufmt.periscope.model.Patent patent = new br.ufmt.periscope.model.Patent();
+        patent.setId(patentId);
+        patent.setCompleted(true);
+        patent.setPresentationFile(new br.ufmt.periscope.model.Files(oldFileId));
+
+        dev.morphia.mapping.Mapper mapper = mock(dev.morphia.mapping.Mapper.class);
+        dev.morphia.mapping.codec.pojo.EntityModel model = mock(dev.morphia.mapping.codec.pojo.EntityModel.class);
+        com.mongodb.client.MongoDatabase db = mock(com.mongodb.client.MongoDatabase.class);
+        com.mongodb.client.MongoCollection<Document> coll = mock(com.mongodb.client.MongoCollection.class);
+        com.mongodb.client.FindIterable<Document> rawIter = mock(com.mongodb.client.FindIterable.class);
+        when(ds.getMapper()).thenReturn(mapper);
+        when(mapper.getEntityModel(br.ufmt.periscope.model.Patent.class)).thenReturn(model);
+        when(model.getCollectionName()).thenReturn("Patent");
+        when(ds.getDatabase()).thenReturn(db);
+        when(db.getCollection("Patent")).thenReturn(coll);
+        when(coll.find(any(Bson.class))).thenReturn(rawIter);
+        when(rawIter.projection(any(Bson.class))).thenReturn(rawIter);
+        when(rawIter.first()).thenReturn(new Document("project", new ObjectId(projectId)));
+
+        dev.morphia.query.Query<br.ufmt.periscope.model.Patent> query = mock(dev.morphia.query.Query.class);
+        when(ds.find(br.ufmt.periscope.model.Patent.class)).thenReturn(query);
+        when(query.filter(any())).thenReturn(query);
+        when(query.first(any(dev.morphia.query.FindOptions.class))).thenReturn(patent);
+
+        when(securitySupport.requireUser(secCtx)).thenReturn(normalUser);
+        when(securitySupport.requireProjectManager(projectId, normalUser)).thenReturn(new Project());
+
+        org.jboss.resteasy.plugins.providers.multipart.MultipartFormDataInput input =
+                mock(org.jboss.resteasy.plugins.providers.multipart.MultipartFormDataInput.class);
+        org.jboss.resteasy.plugins.providers.multipart.InputPart part =
+                mock(org.jboss.resteasy.plugins.providers.multipart.InputPart.class);
+        jakarta.ws.rs.core.MultivaluedMap<String, String> headers = new jakarta.ws.rs.core.MultivaluedHashMap<>();
+        headers.putSingle("Content-Disposition", "form-data; name=\"file\"; filename=\"slides.pdf\"");
+        when(input.getFormDataMap()).thenReturn(java.util.Map.of("file", java.util.List.of(part)));
+        when(part.getHeaders()).thenReturn(headers);
+        when(part.getMediaType()).thenReturn(jakarta.ws.rs.core.MediaType.valueOf("application/pdf"));
+        when(part.getBody(java.io.InputStream.class, null))
+                .thenReturn(new java.io.ByteArrayInputStream(new byte[]{1, 2, 3}));
+        when(gridFSBucket.uploadFromStream(any(String.class), any(java.io.InputStream.class), any()))
+                .thenReturn(newFileId);
+
+        br.ufmt.periscope.api.dto.PatentDTO dto =
+                resource.uploadPatentFile(patentId.toString(), "presentation", input, secCtx);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(ds, gridFSBucket);
+        order.verify(ds).save(patent);
+        order.verify(gridFSBucket).delete(oldFileId);
+        verifyNoInteractions(patentRepository);
+        assertThat(dto.completed()).isTrue();
+        assertThat(dto.presentationFileId()).isEqualTo(newFileId.toString());
+    }
 }

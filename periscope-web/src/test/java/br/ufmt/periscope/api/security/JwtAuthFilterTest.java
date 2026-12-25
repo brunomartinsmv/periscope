@@ -3,6 +3,7 @@ package br.ufmt.periscope.api.security;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import org.junit.jupiter.api.BeforeEach;
@@ -77,12 +78,23 @@ class JwtAuthFilterTest {
     @Test
     void allowsNormalApiRoutesWhenMustChangePasswordIsFalse() throws IOException {
         ContainerRequestContext ctx = mockContext("GET", "/projects", "tok-normal");
+        SecurityContext originalSec = mock(SecurityContext.class);
+        when(originalSec.isSecure()).thenReturn(true);
+        when(ctx.getSecurityContext()).thenReturn(originalSec);
         when(authService.validate("tok-normal")).thenReturn(normalClaims);
 
         filter.filter(ctx);
 
         verify(ctx, never()).abortWith(any());
-        verify(ctx).setSecurityContext(any());
+        ArgumentCaptor<SecurityContext> secCaptor = ArgumentCaptor.forClass(SecurityContext.class);
+        verify(ctx).setSecurityContext(secCaptor.capture());
+
+        // Simulate JAX-RS replacing the context on ContainerRequestContext before downstream reads isSecure().
+        SecurityContext installed = secCaptor.getValue();
+        org.mockito.Mockito.lenient().when(ctx.getSecurityContext()).thenReturn(installed);
+        assertThat(installed.isSecure()).isTrue();
+        assertThat(installed.getUserPrincipal().getName()).isEqualTo("admin");
+        assertThat(installed.isUserInRole("ADMIN")).isTrue();
     }
 
     private static ContainerRequestContext mockContext(String method, String path, String bearer) {

@@ -5,7 +5,6 @@ import br.ufmt.periscope.api.dto.PatentDTO;
 import br.ufmt.periscope.api.security.ApiSecuritySupport;
 import br.ufmt.periscope.model.Files;
 import br.ufmt.periscope.model.Patent;
-import br.ufmt.periscope.model.Project;
 import br.ufmt.periscope.model.User;
 import br.ufmt.periscope.model.UserLevel;
 import br.ufmt.periscope.repository.PatentRepository;
@@ -13,7 +12,6 @@ import com.mongodb.client.gridfs.GridFSBucket;
 import com.mongodb.client.gridfs.model.GridFSFile;
 import com.mongodb.client.gridfs.model.GridFSUploadOptions;
 import com.mongodb.client.model.Filters;
-import com.mongodb.client.model.Projections;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
@@ -31,6 +29,7 @@ import jakarta.ws.rs.core.SecurityContext;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.bson.Document;
 import org.bson.types.ObjectId;
@@ -39,8 +38,6 @@ import org.eclipse.microprofile.openapi.annotations.security.SecurityRequirement
 import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 import org.jboss.resteasy.plugins.providers.multipart.InputPart;
 import org.jboss.resteasy.plugins.providers.multipart.MultipartFormDataInput;
-
-import static dev.morphia.query.filters.Filters.eq;
 
 @Path("/files")
 @RequestScoped
@@ -114,33 +111,13 @@ public class FileResource {
             throw ApiException.badRequest("Invalid patent id");
         }
         ObjectId oid = new ObjectId(patentId);
-        String collection = ds.getMapper().getEntityModel(Patent.class).getCollectionName();
-        Document raw = ds.getDatabase().getCollection(collection)
-                .find(Filters.eq("_id", oid))
-                .projection(Projections.include("project"))
-                .first();
-        if (raw == null) {
-            throw ApiException.notFound("Patent not found");
-        }
-        String projectId = extractDbRefId(raw.get("project"));
-        if (projectId == null) {
-            throw ApiException.notFound("Patent has no project");
-        }
+        String projectId = PatentMapperSupport.findPatentProjectId(ds, oid);
         securitySupport.requireProjectManager(projectId, user);
 
-        Patent patent = ds.find(Patent.class)
-                .filter(eq("_id", oid))
-                .first(new dev.morphia.query.FindOptions().projection().exclude("project"));
-        if (patent == null) {
-            throw ApiException.notFound("Patent not found");
-        }
-        Project stub = new Project();
-        stub.setId(new ObjectId(projectId));
-        patent.setProject(stub);
+        Patent patent = PatentMapperSupport.loadPatentByIdWithProjectStub(ds, oid, projectId);
 
-        String attachmentKind = kind != null ? kind.trim().toLowerCase() : "presentation";
-        if (!"presentation".equals(attachmentKind) && !"patentinfo".equals(attachmentKind)
-                && !"patentInfo".equalsIgnoreCase(kind)) {
+        String attachmentKind = kind != null ? kind.trim().toLowerCase(Locale.ROOT) : "presentation";
+        if (!"presentation".equals(attachmentKind) && !"patentinfo".equals(attachmentKind)) {
             throw ApiException.badRequest("kind must be presentation or patentInfo");
         }
         Map<String, List<InputPart>> form = input.getFormDataMap();
@@ -149,18 +126,7 @@ public class FileResource {
             throw ApiException.badRequest("Form field 'file' is required");
         }
         InputPart filePart = fileParts.get(0);
-        String filename = "upload";
-        String header = filePart.getHeaders().getFirst("Content-Disposition");
-        if (header != null) {
-            for (String token : header.split(";")) {
-                if (token.trim().startsWith("filename")) {
-                    String[] name = token.split("=");
-                    if (name.length > 1) {
-                        filename = name[1].trim().replace("\"", "");
-                    }
-                }
-            }
-        }
+        String filename = PatentMapperSupport.extractFileName(filePart);
         String contentType = filePart.getMediaType() != null
                 ? filePart.getMediaType().toString()
                 : MediaType.APPLICATION_OCTET_STREAM;
@@ -172,48 +138,32 @@ public class FileResource {
             Files files = new Files(newId);
             files.setFilename(filename);
             files.setContentType(contentType);
-            if ("patentinfo".equals(attachmentKind) || "patentInfo".equalsIgnoreCase(kind)) {
-                if (patent.getPatentInfo() != null && patent.getPatentInfo().getId() != null) {
-                    try {
-                        gridFSBucket.delete(patent.getPatentInfo().getId());
-                    } catch (RuntimeException ignored) {
-                        // best-effort
-                    }
-                }
+            ObjectId previousFileId;
+            if ("patentinfo".equals(attachmentKind)) {
+                previousFileId = patent.getPatentInfo() != null ? patent.getPatentInfo().getId() : null;
                 patent.setPatentInfo(files);
             } else {
-                if (patent.getPresentationFile() != null && patent.getPresentationFile().getId() != null) {
-                    try {
-                        gridFSBucket.delete(patent.getPresentationFile().getId());
-                    } catch (RuntimeException ignored) {
-                        // best-effort
-                    }
-                }
+                previousFileId = patent.getPresentationFile() != null ? patent.getPresentationFile().getId() : null;
                 patent.setPresentationFile(files);
             }
-            patentRepository.savePatent(patent);
+            try {
+                ds.save(patent);
+            } catch (RuntimeException ex) {
+                try {
+                    gridFSBucket.delete(newId);
+                } catch (RuntimeException ignored) {
+                    // best-effort rollback of newly uploaded GridFS file
+                }
+                throw ex;
+            }
+            if (previousFileId != null) {
+                try {
+                    gridFSBucket.delete(previousFileId);
+                } catch (RuntimeException ignored) {
+                    // best-effort cleanup of replaced GridFS file
+                }
+            }
         }
         return PatentDTO.from(patent, projectId);
-    }
-
-    private static String extractDbRefId(Object ref) {
-        if (ref == null) {
-            return null;
-        }
-        if (ref instanceof com.mongodb.DBRef dbRef) {
-            Object id = dbRef.getId();
-            return id != null ? id.toString() : null;
-        }
-        if (ref instanceof Document doc) {
-            Object id = doc.get("$id");
-            if (id == null) {
-                id = doc.get("_id");
-            }
-            return id != null ? id.toString() : null;
-        }
-        if (ref instanceof ObjectId objectId) {
-            return objectId.toString();
-        }
-        return null;
     }
 }

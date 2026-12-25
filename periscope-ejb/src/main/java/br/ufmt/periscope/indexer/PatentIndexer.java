@@ -5,11 +5,13 @@ import br.ufmt.periscope.model.Applicant;
 import br.ufmt.periscope.model.Inventor;
 import br.ufmt.periscope.model.Patent;
 import br.ufmt.periscope.model.Project;
-import br.ufmt.periscope.repository.ApplicantRepository;
-import br.ufmt.periscope.repository.InventorRepository;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.logging.Level;
@@ -30,11 +32,6 @@ public class PatentIndexer {
 
     private @Inject
     LuceneIndexerResources resources;
-    private IndexWriter writer;
-    private @Inject
-    ApplicantRepository paRepo;
-    private @Inject
-    InventorRepository inRepo;
     private @Inject
     Logger log;
     private @Inject
@@ -44,11 +41,22 @@ public class PatentIndexer {
         Set<String> applicants = new HashSet<String>();
         Set<String> inventors = new HashSet<String>();
         for (Patent patent : patents) {
-            for (Applicant pa : patent.getApplicants()) {
-                applicants.add(pa.getName());
+            if (patent == null) {
+                continue;
             }
-            for (Inventor inv : patent.getInventors()) {
-                inventors.add(inv.getName());
+            if (patent.getApplicants() != null) {
+                for (Applicant pa : patent.getApplicants()) {
+                    if (pa != null && pa.getName() != null) {
+                        applicants.add(pa.getName());
+                    }
+                }
+            }
+            if (patent.getInventors() != null) {
+                for (Inventor inv : patent.getInventors()) {
+                    if (inv != null && inv.getName() != null) {
+                        inventors.add(inv.getName());
+                    }
+                }
             }
         }
         index(new ArrayList<String>(applicants), new ArrayList<String>(inventors), project);
@@ -84,33 +92,20 @@ public class PatentIndexer {
         if (localWriter == null) {
             return;
         }
+        String projectId = project.getId().toString();
         try {
             if (pas != null) {
                 for (String a : pas) {
-                    if (a == null || a.isBlank()) {
-                        continue;
+                    if (a != null && !a.isBlank()) {
+                        upsertEntity(localWriter, projectId, "applicant", "app", a);
                     }
-                    Document doc = new Document();
-                    doc.add(new TextField("applicant", a, Field.Store.YES));
-                    doc.add(new StringField("tokens", fs.getAnalyzed("applicant", a), Field.Store.YES));
-                    doc.add(new StringField("id", project.getId().toString() + "app" + String.valueOf(a.hashCode()), Field.Store.YES));
-                    doc.add(new StringField("project", project.getId().toString(), Field.Store.YES));
-                    localWriter.deleteDocuments(new Term("id", doc.get("id")));
-                    localWriter.addDocument(doc);
                 }
             }
             if (invs != null) {
                 for (String a : invs) {
-                    if (a == null || a.isBlank()) {
-                        continue;
+                    if (a != null && !a.isBlank()) {
+                        upsertEntity(localWriter, projectId, "inventor", "inv", a);
                     }
-                    Document doc = new Document();
-                    doc.add(new TextField("inventor", a, Field.Store.YES));
-                    doc.add(new StringField("tokens", fs.getAnalyzed("inventor", a), Field.Store.YES));
-                    doc.add(new StringField("id", project.getId().toString() + "inv" + String.valueOf(a.hashCode()), Field.Store.YES));
-                    doc.add(new StringField("project", project.getId().toString(), Field.Store.YES));
-                    localWriter.deleteDocuments(new Term("id", doc.get("id")));
-                    localWriter.addDocument(doc);
                 }
             }
         } catch (IOException ex) {
@@ -118,13 +113,6 @@ public class PatentIndexer {
         } finally {
             resources.closeWriter(localWriter);
         }
-    }
-
-    public void reindex(Project project) {
-        deleteIndexesForProject(project);
-        List<String> pas = paRepo.getApplicants(project, "");
-        List<String> invs = inRepo.getInventors(project, "");
-        index(pas, invs, project);
     }
 
     public void indexRule(List<String> pas, String pa, List<String> invs, String inv, Project project) {
@@ -135,42 +123,18 @@ public class PatentIndexer {
         if (localWriter == null) {
             return;
         }
+        String projectId = project.getId().toString();
         try {
             if (pas != null) {
-                for (String a : pas) {
-                    if (a == null) {
-                        continue;
-                    }
-                    // Must use StringField for "id" — same index options as index()
-                    localWriter.deleteDocuments(new Term("id",
-                            project.getId().toString() + "app" + String.valueOf(a.hashCode())));
-                }
+                deleteByIds(localWriter, projectId, "app", pas);
                 if (pa != null && !pa.isBlank()) {
-                    Document doc = new Document();
-                    doc.add(new StringField("id", project.getId().toString() + "app" + String.valueOf(pa.hashCode()), Field.Store.YES));
-                    doc.add(new TextField("applicant", pa, Field.Store.YES));
-                    doc.add(new StringField("tokens", fs.getAnalyzed("applicant", pa), Field.Store.YES));
-                    doc.add(new StringField("project", project.getId().toString(), Field.Store.YES));
-                    localWriter.deleteDocuments(new Term("id", doc.get("id")));
-                    localWriter.addDocument(doc);
+                    upsertEntity(localWriter, projectId, "applicant", "app", pa);
                 }
             }
             if (invs != null) {
-                for (String a : invs) {
-                    if (a == null) {
-                        continue;
-                    }
-                    localWriter.deleteDocuments(new Term("id",
-                            project.getId().toString() + "inv" + String.valueOf(a.hashCode())));
-                }
+                deleteByIds(localWriter, projectId, "inv", invs);
                 if (inv != null && !inv.isBlank()) {
-                    Document doc = new Document();
-                    doc.add(new StringField("id", project.getId().toString() + "inv" + String.valueOf(inv.hashCode()), Field.Store.YES));
-                    doc.add(new TextField("inventor", inv, Field.Store.YES));
-                    doc.add(new StringField("tokens", fs.getAnalyzed("inventor", inv), Field.Store.YES));
-                    doc.add(new StringField("project", project.getId().toString(), Field.Store.YES));
-                    localWriter.deleteDocuments(new Term("id", doc.get("id")));
-                    localWriter.addDocument(doc);
+                    upsertEntity(localWriter, projectId, "inventor", "inv", inv);
                 }
             }
         } catch (IOException ex) {
@@ -181,20 +145,54 @@ public class PatentIndexer {
     }
 
     public void indexPatent(Patent p) {
-        Long in = System.currentTimeMillis();
         List<String> pas = new ArrayList<String>();
         List<String> invs = new ArrayList<String>();
         if (p.getApplicants() != null) {
             for (Applicant a : p.getApplicants()) {
-                pas.add(a.getName());
+                if (a != null && a.getName() != null) {
+                    pas.add(a.getName());
+                }
             }
         }
-        in = System.currentTimeMillis();
         if (p.getInventors() != null) {
             for (Inventor a : p.getInventors()) {
-                invs.add(a.getName());
+                if (a != null && a.getName() != null) {
+                    invs.add(a.getName());
+                }
             }
         }
         index(pas, invs, p.getProject());
+    }
+
+    private void upsertEntity(IndexWriter writer, String projectId, String field, String idPrefix, String value)
+            throws IOException {
+        String id = entityId(projectId, idPrefix, value);
+        Document doc = new Document();
+        doc.add(new StringField("id", id, Field.Store.YES));
+        doc.add(new TextField(field, value, Field.Store.YES));
+        doc.add(new StringField("tokens", fs.getAnalyzed(field, value), Field.Store.YES));
+        doc.add(new StringField("project", projectId, Field.Store.YES));
+        writer.deleteDocuments(new Term("id", id));
+        writer.addDocument(doc);
+    }
+
+    private static void deleteByIds(IndexWriter writer, String projectId, String idPrefix, List<String> values)
+            throws IOException {
+        for (String value : values) {
+            if (value == null) {
+                continue;
+            }
+            writer.deleteDocuments(new Term("id", entityId(projectId, idPrefix, value)));
+        }
+    }
+
+    static String entityId(String projectId, String idPrefix, String value) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(value.getBytes(StandardCharsets.UTF_8));
+            return projectId + ":" + idPrefix + ":" + HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 }

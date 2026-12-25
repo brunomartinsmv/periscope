@@ -1,20 +1,20 @@
 package br.ufmt.periscope.model;
 
 import dev.morphia.annotations.Embedded;
-import dev.morphia.annotations.Transient;
 import java.io.Serializable;
+import java.util.Comparator;
+import java.util.Objects;
 
 @Embedded
 public class Inventor implements Serializable, Comparable<Inventor> {
 
+    private static final Comparator<String> NULL_SAFE_STR = Comparator.nullsFirst(Comparator.naturalOrder());
     private String name;
     private String acronym;
     private History history;
     private Country country;
     private State state;
     private Boolean harmonized = false;
-    @Transient
-    private Boolean selected = false;
 
     private Integer documentCount = 0;
 
@@ -92,14 +92,6 @@ public class Inventor implements Serializable, Comparable<Inventor> {
         this.acronym = acronym;
     }
 
-    public Boolean getSelected() {
-        return selected;
-    }
-
-    public void setSelected(Boolean selected) {
-        this.selected = selected;
-    }
-
     @Override
     public String toString() {
         return name;
@@ -107,31 +99,36 @@ public class Inventor implements Serializable, Comparable<Inventor> {
 
     @Override
     public boolean equals(Object o) {
-        if (o instanceof Inventor) {
-            Inventor inventor = (Inventor) o;
-            if (inventor.getName().equals(this.getName())) {
-                if (inventor.country != null) {
-                    if (inventor.country.getAcronym().equals(this.country.getAcronym())) {
-                        return true;
-                    }
-                } else if (this.country == null) {
-                    return true;
-                }
-                return false;
-            }
+        if (this == o) {
+            return true;
         }
-        return false;
+        if (!(o instanceof Inventor other)) {
+            return false;
+        }
+        String thisCountryAcronym = this.country != null ? this.country.getAcronym() : null;
+        String otherCountryAcronym = other.country != null ? other.country.getAcronym() : null;
+        return Objects.equals(this.getName(), other.getName())
+                && Objects.equals(thisCountryAcronym, otherCountryAcronym);
+    }
+
+    @Override
+    public int hashCode() {
+        String countryAcronym = this.country != null ? this.country.getAcronym() : null;
+        return Objects.hash(this.getName(), countryAcronym);
     }
 
     @Override
     public int compareTo(Inventor o) {
-        int ret = this.name.compareTo(o.name);
-        if (ret == 0) {
-            if (this.country != null) {
-                ret = this.country.getAcronym().compareTo(o.getCountry().getAcronym());
-            }
+        if (o == null) {
+            return 1;
         }
-        return ret;
+        int ret = NULL_SAFE_STR.compare(this.getName(), o.getName());
+        if (ret != 0) {
+            return ret;
+        }
+        String thisCountryAcronym = this.country != null ? this.country.getAcronym() : null;
+        String otherCountryAcronym = o.country != null ? o.country.getAcronym() : null;
+        return NULL_SAFE_STR.compare(thisCountryAcronym, otherCountryAcronym);
     }
 
 }

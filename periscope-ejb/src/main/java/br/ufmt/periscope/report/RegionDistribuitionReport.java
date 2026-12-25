@@ -16,10 +16,6 @@ public class RegionDistribuitionReport {
     private @Inject
     RegionDistribuitionRepository repo;
 
-    public ChartSeries RegionDistribuitionSeries(Project currentProject) {
-        return RegionDistribuitionSeries(currentProject, null);
-    }
-
     public ChartSeries RegionDistribuitionSeries(Project currentProject, Filters filtro) {
         ChartSeries series = new ChartSeries("Distribuição por Regiões");
         List<Pair> i = repo.getRegionDistribuitions(currentProject, filtro);

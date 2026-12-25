@@ -6,6 +6,8 @@ import {
   setStoredToken,
   setUnauthorizedHandler,
 } from '../api/client';
+import { downloadFile } from '../api/files';
+import { formatUtcDate } from '../utils/format';
 
 describe('apiRequest client', () => {
   afterEach(() => {
@@ -49,5 +51,28 @@ describe('apiRequest client', () => {
     await expect(apiRequest('/projects')).rejects.toThrow('Token revoked');
     expect(getStoredToken()).toBeNull();
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('routes downloadFile through apiRequest so 401 triggers unauthorized cleanup', async () => {
+    setStoredToken('expired-token');
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Unauthorized', status: 401 }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await expect(downloadFile('file-1', 'doc.pdf')).rejects.toThrow('Unauthorized');
+    expect(getStoredToken()).toBeNull();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('formats UTC midnight ISO dates in UTC without timezone drift', () => {
+    expect(formatUtcDate('2024-01-10T00:00:00Z', 'pt-BR')).toBe('10/01/2024');
+    expect(formatUtcDate('not-a-date', 'pt-BR')).toBe('not-a-date');
+    expect(formatUtcDate(null, 'pt-BR')).toBe('—');
   });
 });

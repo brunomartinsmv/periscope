@@ -181,6 +181,70 @@ class PatentResourceTest {
         assertThat(dto.applicants()).containsExactly("ACME GMBH");
     }
 
+    @Test
+    void clearingMainClassificationExcludesPreviousMainFromRetainedExtras() {
+        Patent p = new Patent();
+        br.ufmt.periscope.model.Classification mainCls = new br.ufmt.periscope.model.Classification(
+                "A61K 31/00", br.ufmt.periscope.enumerated.ClassificationType.ICAI);
+        p.setMainClassification(mainCls);
+        p.setClassifications(List.of(mainCls));
+
+        patentMapper.applyFields(
+                p, null, null, null, null, null, null, null, null,
+                "", null, null, null, null, null, null);
+
+        assertThat(p.getMainClassification()).isNull();
+        assertThat(p.getClassifications()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void deleteRemovesAttachedGridFsFiles() throws Exception {
+        ObjectId patentId = new ObjectId();
+        ObjectId presId = new ObjectId();
+        ObjectId infoId = new ObjectId();
+        Patent existing = new Patent();
+        existing.setId(patentId);
+        existing.setPresentationFile(new br.ufmt.periscope.model.Files(presId));
+        existing.setPatentInfo(new br.ufmt.periscope.model.Files(infoId));
+
+        com.mongodb.client.gridfs.GridFSBucket bucket = mock(com.mongodb.client.gridfs.GridFSBucket.class);
+        jakarta.enterprise.inject.Instance<com.mongodb.client.gridfs.GridFSBucket> bucketProvider =
+                mock(jakarta.enterprise.inject.Instance.class);
+        when(bucketProvider.isUnsatisfied()).thenReturn(false);
+        when(bucketProvider.isAmbiguous()).thenReturn(false);
+        when(bucketProvider.get()).thenReturn(bucket);
+        inject(patentResource, "gridFSBucketProvider", bucketProvider);
+
+        Mapper mapper = mock(Mapper.class);
+        EntityModel model = mock(EntityModel.class);
+        MongoDatabase db = mock(MongoDatabase.class);
+        MongoCollection<Document> coll = mock(MongoCollection.class);
+        FindIterable<Document> iterable = mock(FindIterable.class);
+        when(ds.getMapper()).thenReturn(mapper);
+        when(mapper.getEntityModel(Patent.class)).thenReturn(model);
+        when(model.getCollectionName()).thenReturn("Patent");
+        when(ds.getDatabase()).thenReturn(db);
+        when(db.getCollection("Patent")).thenReturn(coll);
+        when(coll.find(any(Bson.class))).thenReturn(iterable);
+        when(iterable.projection(any(Bson.class))).thenReturn(iterable);
+        when(iterable.first()).thenReturn(new Document("project", project.getId()));
+
+        Query<Patent> query = mock(Query.class);
+        when(ds.find(Patent.class)).thenReturn(query);
+        when(query.filter(any())).thenReturn(query);
+        when(query.first(any(FindOptions.class))).thenReturn(existing);
+        when(securitySupport.requireUser(secCtx)).thenReturn(user);
+        when(securitySupport.requireProjectManager(project.getId().toString(), user)).thenReturn(project);
+
+        Response resp = patentResource.delete(patentId.toString(), secCtx);
+
+        assertThat(resp.getStatus()).isEqualTo(204);
+        verify(ds).delete(existing);
+        verify(bucket).delete(presId);
+        verify(bucket).delete(infoId);
+    }
+
     private static void inject(Object target, String fieldName, Object value) throws Exception {
         var f = target.getClass().getDeclaredField(fieldName);
         f.setAccessible(true);

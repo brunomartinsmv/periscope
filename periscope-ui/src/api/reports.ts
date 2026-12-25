@@ -4,10 +4,8 @@ import type { Page, Patent, Report, ReportName, ReportQueryParams } from '../typ
 export function getReport(
   projectId: string,
   name: ReportName,
-  paramsOrLimit: ReportQueryParams | number = {},
+  params: ReportQueryParams = {},
 ): Promise<Report> {
-  const params: ReportQueryParams =
-    typeof paramsOrLimit === 'number' ? { limit: paramsOrLimit } : paramsOrLimit;
   const search = new URLSearchParams();
 
   if (params.limit !== undefined) search.set('limit', String(params.limit));

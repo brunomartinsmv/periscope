@@ -32,15 +32,4 @@ public record RuleDTO(
                 projectId
         );
     }
-
-    public static RuleDTO from(Rule rule) {
-        if (rule == null) {
-            return null;
-        }
-        String projectId = null;
-        if (rule.getProject() != null && rule.getProject().getId() != null) {
-            projectId = rule.getProject().getId().toString();
-        }
-        return from(rule, projectId);
-    }
 }

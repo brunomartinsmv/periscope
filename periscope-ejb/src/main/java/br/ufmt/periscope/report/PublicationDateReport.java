@@ -6,12 +6,9 @@ import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 
-import br.ufmt.periscope.report.ChartSeries;
-
 import br.ufmt.periscope.model.Project;
 import br.ufmt.periscope.repository.PublicationDateRepository;
 import br.ufmt.periscope.util.Filters;
-import java.util.Collections;
 
 @ApplicationScoped
 @Named
@@ -24,8 +21,6 @@ public class PublicationDateReport {
         ChartSeries series = new ChartSeries("Publicações por ano");
 
         List<Pair> i = repo.getPublicationsByDate(currentProject, filtro);
-
-        Collections.reverse(i);
 
         for (Pair pair : i) {
             Integer year = Integer.parseInt((String) pair.getKey());

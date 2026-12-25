@@ -71,7 +71,6 @@ describe('UsersPage', () => {
       ...baseUsers[1],
       firstname: 'Alice Updated',
     });
-    vi.mocked(usersApi.deleteUser).mockResolvedValue(undefined);
   });
 
   it('lists users, disables self-deletion, creates and edits a user', async () => {

@@ -13,10 +13,6 @@ export function me(skipUnauthorizedHandler = false): Promise<User> {
   return apiRequest<User>('/auth/me', { skipUnauthorizedHandler });
 }
 
-export function refresh(): Promise<LoginResponse> {
-  return apiRequest<LoginResponse>('/auth/refresh', { method: 'POST' });
-}
-
 export function changePassword(data: ChangePasswordRequest): Promise<LoginResponse> {
   return apiRequest<LoginResponse>('/auth/change-password', { method: 'POST', body: data });
 }

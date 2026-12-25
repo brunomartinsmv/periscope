@@ -78,6 +78,11 @@ export function HarmonizationPage() {
     setSelected([]);
   }
 
+  const onMutationError = (err: unknown) => {
+    setFeedback(null);
+    setError(err instanceof ApiError ? err.message : 'Error');
+  };
+
   const createMutation = useMutation({
     mutationFn: (data: RuleRequest) => harmApi.createRule(projectId, data),
     onSuccess: () => {
@@ -86,9 +91,7 @@ export function HarmonizationPage() {
       resetRuleForm();
       setError(null);
     },
-    onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : 'Error');
-    },
+    onError: onMutationError,
   });
 
   const updateMutation = useMutation({
@@ -100,20 +103,20 @@ export function HarmonizationPage() {
       resetRuleForm();
       setError(null);
     },
-    onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : 'Error');
-    },
+    onError: onMutationError,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (ruleId: string) => harmApi.deleteRule(projectId, ruleId),
-    onSuccess: () => {
+    onSuccess: (_data, deletedId) => {
       void queryClient.invalidateQueries({ queryKey: ['rules', projectId] });
+      if (editingRuleId === deletedId) {
+        resetRuleForm();
+      }
       setFeedback(t('harm.ruleDeleted'));
+      setError(null);
     },
-    onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : 'Error');
-    },
+    onError: onMutationError,
   });
 
   const undoMutation = useMutation({
@@ -121,10 +124,9 @@ export function HarmonizationPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['harmonization-entities', projectId] });
       setFeedback(t('harm.ruleUndone'));
+      setError(null);
     },
-    onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : 'Error');
-    },
+    onError: onMutationError,
   });
 
   const applyMutation = useMutation({
@@ -132,10 +134,9 @@ export function HarmonizationPage() {
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ['harmonization-entities', projectId] });
       setFeedback(data.message || `${data.applied}`);
+      setError(null);
     },
-    onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : 'Error');
-    },
+    onError: onMutationError,
   });
 
   const applyOneMutation = useMutation({
@@ -143,10 +144,9 @@ export function HarmonizationPage() {
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ['harmonization-entities', projectId] });
       setFeedback(data.message);
+      setError(null);
     },
-    onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : 'Error');
-    },
+    onError: onMutationError,
   });
 
   const suggestions = suggestionsQuery.data?.suggestions || [];
@@ -164,11 +164,7 @@ export function HarmonizationPage() {
   }
 
   function startEditRule(rule: Rule) {
-    const subs = Array.isArray(rule.substitutions)
-      ? rule.substitutions
-      : rule.substitutions
-        ? Array.from(rule.substitutions)
-        : [];
+    const subs = rule.substitutions ?? [];
     setEditingRuleId(rule.id);
     setSuggestType(rule.type === 'INVENTOR' ? 'inventor' : 'applicant');
     setRuleName(rule.name);
@@ -235,7 +231,9 @@ export function HarmonizationPage() {
             <select
               id="suggestType"
               value={suggestType}
+              disabled={editingRuleId !== null}
               onChange={(e) => {
+                if (editingRuleId) return;
                 setSuggestType(e.target.value as 'applicant' | 'inventor');
                 setEntityPage(0);
                 setSelected([]);
@@ -440,6 +438,14 @@ export function HarmonizationPage() {
         </div>
         {entitiesQuery.isLoading ? (
           <Loading />
+        ) : entitiesQuery.isError ? (
+          <ErrorAlert
+            message={
+              entitiesQuery.error instanceof Error
+                ? entitiesQuery.error.message
+                : t('harm.rulesError')
+            }
+          />
         ) : !entitiesQuery.data?.content.length ? (
           <div className="empty-block">{t('harm.entitiesEmpty')}</div>
         ) : (
@@ -530,11 +536,7 @@ export function HarmonizationPage() {
               </thead>
               <tbody>
                 {rulesQuery.data.map((rule) => {
-                  const subs = Array.isArray(rule.substitutions)
-                    ? rule.substitutions
-                    : rule.substitutions
-                      ? Array.from(rule.substitutions)
-                      : [];
+                  const subs = rule.substitutions ?? [];
                   return (
                     <tr key={rule.id} data-testid={`rule-row-${rule.id}`}>
                       <td>{rule.name}</td>

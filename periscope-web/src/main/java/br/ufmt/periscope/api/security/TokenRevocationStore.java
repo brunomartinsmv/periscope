@@ -4,14 +4,19 @@ import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.ReplaceOptions;
+import com.mongodb.client.model.UpdateOptions;
+import com.mongodb.client.model.Updates;
 import dev.morphia.Datastore;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.ServiceUnavailableException;
 import java.time.Instant;
 import java.util.Date;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.bson.Document;
 
 /**
@@ -22,6 +27,7 @@ import org.bson.Document;
 @ApplicationScoped
 public class TokenRevocationStore {
 
+    private static final Logger LOG = Logger.getLogger(TokenRevocationStore.class.getName());
     private static final String COLLECTION = "revoked_tokens";
     private static final String USER_VERSIONS_COLLECTION = "revoked_token_versions";
 
@@ -39,16 +45,16 @@ public class TokenRevocationStore {
         purgeExpiredMemory();
         revokedMemory.put(jti, expEpochSeconds);
 
-        MongoCollection<Document> coll = mongoCollection();
-        if (coll != null) {
-            try {
+        try {
+            MongoCollection<Document> coll = mongoCollection();
+            if (coll != null) {
                 ensureTtlIndex(coll);
                 Document doc = new Document("_id", jti)
                         .append("expireAt", Date.from(Instant.ofEpochSecond(expEpochSeconds)));
                 coll.replaceOne(Filters.eq("_id", jti), doc, new ReplaceOptions().upsert(true));
-            } catch (RuntimeException ignored) {
-                // In-memory revocation still protects the current instance
             }
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Failed to persist JWT revocation in MongoDB; in-memory entry retained", ex);
         }
     }
 
@@ -61,9 +67,9 @@ public class TokenRevocationStore {
         if (exp != null && exp > Instant.now().getEpochSecond()) {
             return true;
         }
-        MongoCollection<Document> coll = mongoCollection();
-        if (coll != null) {
-            try {
+        try {
+            MongoCollection<Document> coll = mongoCollection();
+            if (coll != null) {
                 Document found = coll.find(Filters.eq("_id", jti)).first();
                 if (found != null) {
                     Date expireAt = found.getDate("expireAt");
@@ -73,9 +79,10 @@ public class TokenRevocationStore {
                         return true;
                     }
                 }
-            } catch (RuntimeException ignored) {
-                // Ignore transient DB lookup failures
             }
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Failed checking JWT revocation in MongoDB; failing closed", ex);
+            throw new ServiceUnavailableException("Token revocation store unavailable", (Long) null, ex);
         }
         return false;
     }
@@ -85,16 +92,18 @@ public class TokenRevocationStore {
             return;
         }
         minUserVersionMemory.merge(username, minValidVersion, Math::max);
-        MongoCollection<Document> coll = mongoCollection(USER_VERSIONS_COLLECTION);
-        if (coll != null) {
-            try {
-                Document doc = new Document("_id", username)
-                        .append("minTokenVersion", minValidVersion)
-                        .append("updatedAt", new Date());
-                coll.replaceOne(Filters.eq("_id", username), doc, new ReplaceOptions().upsert(true));
-            } catch (RuntimeException ignored) {
-                // In-memory revocation still protects the current instance
+        try {
+            MongoCollection<Document> coll = mongoCollection(USER_VERSIONS_COLLECTION);
+            if (coll != null) {
+                coll.updateOne(
+                        Filters.eq("_id", username),
+                        Updates.combine(
+                                Updates.max("minTokenVersion", minValidVersion),
+                                Updates.set("updatedAt", new Date())),
+                        new UpdateOptions().upsert(true));
             }
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Failed to persist token version revocation in MongoDB; in-memory entry retained", ex);
         }
     }
 
@@ -106,9 +115,9 @@ public class TokenRevocationStore {
         if (memMin != null && tokenVersion < memMin) {
             return true;
         }
-        MongoCollection<Document> coll = mongoCollection(USER_VERSIONS_COLLECTION);
-        if (coll != null) {
-            try {
+        try {
+            MongoCollection<Document> coll = mongoCollection(USER_VERSIONS_COLLECTION);
+            if (coll != null) {
                 Document found = coll.find(Filters.eq("_id", username)).first();
                 if (found != null) {
                     Object raw = found.get("minTokenVersion");
@@ -118,9 +127,10 @@ public class TokenRevocationStore {
                         return tokenVersion < dbMin;
                     }
                 }
-            } catch (RuntimeException ignored) {
-                // Ignore transient DB lookup failures
             }
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "Failed checking token version revocation in MongoDB; failing closed", ex);
+            throw new ServiceUnavailableException("Token revocation store unavailable", (Long) null, ex);
         }
         return false;
     }
@@ -138,12 +148,8 @@ public class TokenRevocationStore {
         if (datastoreInstance == null || datastoreInstance.isUnsatisfied() || datastoreInstance.isAmbiguous()) {
             return null;
         }
-        try {
-            Datastore ds = datastoreInstance.get();
-            return ds != null ? ds.getDatabase().getCollection(collectionName) : null;
-        } catch (RuntimeException ex) {
-            return null;
-        }
+        Datastore ds = datastoreInstance.get();
+        return ds != null ? ds.getDatabase().getCollection(collectionName) : null;
     }
 
     private void ensureTtlIndex(MongoCollection<Document> coll) {

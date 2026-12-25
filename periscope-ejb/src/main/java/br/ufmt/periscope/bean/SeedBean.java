@@ -21,12 +21,7 @@ import br.ufmt.periscope.util.YamlLoader;
 import dev.morphia.Datastore;
 import java.io.File;
 import java.io.IOException;
-import java.net.URL;
-import java.util.Enumeration;
-import java.util.jar.Manifest;
-import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Named;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.Field;
 import org.apache.lucene.document.StringField;
@@ -48,10 +43,7 @@ public class SeedBean {
     Logger log;
     private @Inject
     LuceneIndexerResources resources;
-    private IndexWriter writer;
     public static String PERISCOPE_DIR;
-
-    private String versionNumber = "";
 
     static {
         // Lucene 6 indexes are not readable by Lucene 9. After upgrading, clear
@@ -84,43 +76,6 @@ public class SeedBean {
         initApplicantTypes();
         initCommonsDescriptors();
         // system.js / db.eval removed in modern MongoDB; algorithms run in Java (RuleRepository)
-
-        try {
-            Enumeration<URL> resources = getClass().getClassLoader().getResources("META-INF/MANIFEST.MF");
-            while (resources.hasMoreElements()) {
-                URL url = resources.nextElement();
-                if (url.getFile().contains("periscope-ejb")) {
-                    try {
-                        Manifest manifest = new Manifest(url.openStream());
-                        // check that this is your manifest and do what you need or get the next one
-                        versionNumber = "";
-                        java.util.jar.Attributes attributes = manifest.getMainAttributes();
-                        if (attributes != null) {
-                            java.util.Iterator it = attributes.keySet().iterator();
-                            while (it.hasNext()) {
-                                java.util.jar.Attributes.Name key = (java.util.jar.Attributes.Name) it.next();
-                                String keyword = key.toString();
-                                if (keyword.equals("Implementation-Build")) {
-                                    versionNumber = (String) attributes.get(key);
-                                    break;
-                                }
-                            }
-                        }
-                    } catch (IOException E) {
-                        // handle
-                    }
-                }
-            }
-        } catch (IOException E) {
-            // handle
-            E.printStackTrace();
-        }
-    }
-
-    @Produces
-    @Named(value = "versionNumber")
-    public String getVersion() {
-        return versionNumber;
     }
 
     /**

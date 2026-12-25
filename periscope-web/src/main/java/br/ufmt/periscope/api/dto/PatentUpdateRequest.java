@@ -19,8 +19,4 @@ public record PatentUpdateRequest(
         Boolean blacklisted,
         Boolean completed
 ) {
-    public PatentUpdateRequest(String title, String abstractText, Boolean blacklisted, Boolean completed) {
-        this(title, abstractText, null, null, null, null, null, null, null, null, null, null, null,
-                blacklisted, completed);
-    }
 }

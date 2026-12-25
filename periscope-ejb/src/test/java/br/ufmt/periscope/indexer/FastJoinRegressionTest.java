@@ -56,7 +56,7 @@ public class FastJoinRegressionTest {
         assertTrue(ibmCorp.stream().anyMatch(t -> t.contains("ibm") || t.equals("ibm")));
         assertTrue(ibmFull.stream().anyMatch(t -> t.contains("international") || t.equals("international")));
 
-        // Condensed underscore forms as used by FuzzyTokenSimilarity / FastJoinTermEnum
+        // Condensed underscore forms as used by FuzzyTokenSimilarity
         FuzzyTokenSimilarity ts = new FuzzyTokenSimilarity(0.7f, 0.75f);
         float related = ts.execute("internationa_business_machines", "international_business_machines");
         assertTrue(related > 0, "Near-miss IBM-style condensed tokens should score > 0");
@@ -72,9 +72,8 @@ public class FastJoinRegressionTest {
         assertFalse(ufmt.isEmpty(), "UFMT should yield a token");
         assertTrue(ufmt.contains("ufmt") || ufmt.stream().anyMatch(t -> t.equalsIgnoreCase("ufmt")));
 
-        // Acronym generation in CondenseTokenFilter is commented out and that filter is not
-        // wired into FastJoinAnalyzer, so UFMT is not derived from the university name.
-        // FuzzyTokenSimilarity on the analyzed forms therefore should not claim a match.
+        // Acronym generation is not part of FastJoinAnalyzer, so UFMT is not derived from the
+        // university name and FuzzyTokenSimilarity on the analyzed forms should not claim a match.
         FuzzyTokenSimilarity ts = new FuzzyTokenSimilarity(0.7f, 0.75f);
         ts.execute(String.join("_", univ), String.join("_", ufmt));
         assertTrue(ts.fuzzyJaccard() == 0 && ts.fuzzyDice() == 0 && ts.fuzzyCosine() == 0,
@@ -122,15 +121,14 @@ public class FastJoinRegressionTest {
 
     @Test
     void petrobrasVsPetroleoBrasileiro_highFuzzySimilarityOnCondensedTokens() throws IOException {
-        List<String> shortName = analyze(fastJoinAnalyzer, "applicant", "PETROBRAS SA");
-        List<String> typoNear = analyze(fastJoinAnalyzer, "applicant", "PETROBRAZ SA");
+        List<String> shortName = analyze(fastJoinAnalyzer, "applicant", "PETROBRAS CORP");
+        List<String> typoNear = analyze(fastJoinAnalyzer, "applicant", "PETROBRAZ CORP");
         assertFalse(shortName.isEmpty());
         assertFalse(typoNear.isEmpty());
 
-        // Condensed near-miss of the distinctive stem (descriptor SA stripped)
         FuzzyTokenSimilarity ts = new FuzzyTokenSimilarity(0.7f, 0.75f);
-        float score = ts.execute("petrobras", "petrobraz");
-        assertTrue(score > 0, "PETROBRAS vs PETROBRAZ condensed tokens should score > 0");
+        float score = ts.execute(String.join("_", shortName), String.join("_", typoNear));
+        assertTrue(score > 0, "PETROBRAS vs PETROBRAZ analyzed tokens should score > 0");
         assertTrue(ts.fuzzyJaccard() > 0 || ts.fuzzyDice() > 0 || ts.fuzzyCosine() > 0);
     }
 
@@ -138,17 +136,17 @@ public class FastJoinRegressionTest {
     void microsoftCorporationVsMicrosftCorporation_nearMissSimilarity() throws IOException {
         List<String> correct = analyze(fastJoinAnalyzer, "applicant", "MICROSOFT CORPORATION");
         List<String> typo = analyze(fastJoinAnalyzer, "applicant", "MICROSFT CORPORATION");
+        List<String> other = analyze(fastJoinAnalyzer, "applicant", "SAMSUNG ELECTRONICS");
         assertFalse(correct.isEmpty());
         assertFalse(typo.isEmpty());
 
         FuzzyTokenSimilarity ts = new FuzzyTokenSimilarity(0.7f, 0.75f);
-        float score = ts.execute("microsoft_corporation", "microsft_corporation");
-        assertTrue(score > 0, "Microsoft vs Microsft condensed forms should score > 0");
+        float score = ts.execute(String.join("_", correct), String.join("_", typo));
+        assertTrue(score > 0, "Microsoft vs Microsft analyzed tokens should score > 0");
         assertTrue(ts.fuzzyJaccard() > 0 || ts.fuzzyDice() > 0 || ts.fuzzyCosine() > 0);
 
-        // Distinct unrelated applicant must remain dissimilar
         FuzzyTokenSimilarity unrelated = new FuzzyTokenSimilarity(0.7f, 0.75f);
-        unrelated.execute("microsoft_corporation", "samsung_electronics");
+        unrelated.execute(String.join("_", correct), String.join("_", other));
         assertTrue(unrelated.fuzzyJaccard() == 0 && unrelated.fuzzyDice() == 0
                         && unrelated.fuzzyCosine() == 0,
                 "Microsoft vs Samsung should not pass fuzzy thresholds");
@@ -166,7 +164,6 @@ public class FastJoinRegressionTest {
             QuerySignaturesAnalyzer qsa = new QuerySignaturesAnalyzer(descriptors);
 
             LuceneIndexerResources res = new LuceneIndexerResources();
-            setField(res, "fastJoinAnalyzer", fja);
             setField(res, "dataSignaturesAnalyzer", dsa);
 
             br.ufmt.periscope.indexer.resources.search.FuzzyTokenSimilaritySearch search =
@@ -212,14 +209,129 @@ public class FastJoinRegressionTest {
             assertTrue(afterDelete.isEmpty(), "Project entries must be removed after deleteIndexesForProject");
         } finally {
             br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR = previousDir;
-            try (var walk = java.nio.file.Files.walk(tmpDir)) {
-                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
-                    try {
-                        java.nio.file.Files.deleteIfExists(p);
-                    } catch (IOException ignored) {
-                    }
-                });
+            deleteTree(tmpDir);
+        }
+    }
+
+    @Test
+    void activeWriteLockDoesNotWipeExistingLuceneIndex() throws Exception {
+        String previousDir = br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR;
+        java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("periscope-lucene-lock");
+        try {
+            br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR = tmpDir.toString();
+            LuceneIndexerResources res = new LuceneIndexerResources();
+            setField(res, "dataSignaturesAnalyzer", new DataSignaturesAnalyzer(descriptors));
+
+            IndexWriter firstWriter = res.getIndexWriter();
+            assertTrue(firstWriter != null);
+            Document doc = new Document();
+            doc.add(new org.apache.lucene.document.StringField("id", "keep-me", Field.Store.YES));
+            firstWriter.addDocument(doc);
+            firstWriter.commit();
+
+            try {
+                // While firstWriter holds write.lock, a concurrent getIndexWriter must refuse to wipe the index.
+                IndexWriter contested = res.getIndexWriter();
+                assertTrue(contested == null, "Contested lock should return null instead of wiping index");
+            } finally {
+                res.closeWriter(firstWriter);
             }
+
+            try (org.apache.lucene.index.IndexReader reader = res.getReader()) {
+                assertTrue(reader != null && reader.numDocs() == 1,
+                        "Committed document must survive lock contention");
+            }
+        } finally {
+            br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR = previousDir;
+            deleteTree(tmpDir);
+        }
+    }
+
+    @Test
+    void repeatedTokensDoNotInflateFuzzyTokenSimilaritySearch() throws Exception {
+        String previousDir = br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR;
+        java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("periscope-lucene-dup");
+        try {
+            br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR = tmpDir.toString();
+
+            DataSignaturesAnalyzer dsa = new DataSignaturesAnalyzer(descriptors);
+            FastJoinAnalyzer fja = new FastJoinAnalyzer(descriptors);
+            QuerySignaturesAnalyzer qsa = new QuerySignaturesAnalyzer(descriptors);
+
+            LuceneIndexerResources res = new LuceneIndexerResources();
+            setField(res, "dataSignaturesAnalyzer", dsa);
+
+            br.ufmt.periscope.indexer.resources.search.FuzzyTokenSimilaritySearch search =
+                    new br.ufmt.periscope.indexer.resources.search.FuzzyTokenSimilaritySearch();
+            setField(search, "fastJoinAnalyzer", fja);
+            setField(search, "querySignaturesAnalyzer", qsa);
+            setField(search, "resources", res);
+
+            PatentIndexer indexer = new PatentIndexer();
+            setField(indexer, "resources", res);
+            setField(indexer, "fs", search);
+            setField(indexer, "log", java.util.logging.Logger.getLogger("test"));
+
+            br.ufmt.periscope.model.Project proj = new br.ufmt.periscope.model.Project();
+            proj.setId(new org.bson.types.ObjectId());
+            indexer.index(
+                    List.of("BANK BANK ALPHA", "BANK BANK BETA GAMMA DELTA", "FB", "Ea"),
+                    List.of(),
+                    proj);
+
+            List<Document> hits = search.search("applicant", proj.getId().toString(), "BANK BANK ALPHA", 50);
+            assertTrue(hits.stream().anyMatch(d -> "BANK BANK ALPHA".equals(d.get("applicant"))));
+            assertFalse(hits.stream().anyMatch(d -> "BANK BANK BETA GAMMA DELTA".equals(d.get("applicant"))),
+                    "Repeated token 'bank' must not create a Cartesian match with unrelated tail tokens");
+
+            // Colliding String.hashCode() names ("FB" and "Ea" both hash to 2236) must stay distinct docs.
+            try (org.apache.lucene.index.IndexReader reader = res.getReader()) {
+                assertTrue(reader != null && reader.numDocs() == 4,
+                        "Colliding hashCode applicant names must be stored as distinct documents");
+            }
+        } finally {
+            br.ufmt.periscope.bean.SeedBean.PERISCOPE_DIR = previousDir;
+            deleteTree(tmpDir);
+        }
+    }
+
+    @Test
+    void signatureFiltersEmitEarlyDeletionsAndSkipEmptySingleCharSignatures() throws IOException {
+        try (QuerySignaturesAnalyzer qa = new QuerySignaturesAnalyzer(descriptors);
+             DataSignaturesAnalyzer da = new DataSignaturesAnalyzer(descriptors)) {
+            List<String> shortSigs = analyze(qa, "applicant", "X");
+            assertFalse(shortSigs.contains(""), "1-char token must not emit empty deletion signature");
+
+            // For a 4-char token "ab12" (delta ~0.75 -> 1 deletion), deleting index 1 ("a12") and 2 ("ab2") must work.
+            List<String> querySigs = analyze(qa, "applicant", "AB12");
+            List<String> dataSigs = analyze(da, "applicant", "AB12");
+            assertTrue(querySigs.contains("a12") && querySigs.contains("ab2"),
+                    "QuerySignaturesTokenFilter must emit 1-deletion variants at indices 1 and 2");
+            assertTrue(dataSigs.contains("a12") && dataSigs.contains("ab2"),
+                    "DataSignaturesTokenFilter must emit 1-deletion variants at indices 1 and 2");
+        }
+    }
+
+    @Test
+    void commonDescriptorsTokenFilterResetsStateAfterEarlyClose() throws IOException {
+        try (TokenStream ts = fastJoinAnalyzer.tokenStream("applicant", "ALPHA BETA GAMMA")) {
+            ts.reset();
+            assertTrue(ts.incrementToken());
+            // Stop early without draining the stream
+        }
+        List<String> nextTokens = analyze(fastJoinAnalyzer, "applicant", "DELTA");
+        assertTrue(nextTokens.equals(List.of("delta")),
+                "Reused analyzer must not leak buffered tokens from an earlier truncated stream");
+    }
+
+    private static void deleteTree(java.nio.file.Path dir) throws IOException {
+        try (var walk = java.nio.file.Files.walk(dir)) {
+            walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    java.nio.file.Files.deleteIfExists(p);
+                } catch (IOException ignored) {
+                }
+            });
         }
     }
 

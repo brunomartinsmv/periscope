@@ -93,10 +93,6 @@ public final class PasswordHasher {
     }
 
     private static boolean constantTimeEquals(byte[] a, byte[] b) {
-        if (a.length != b.length) {
-            // still compare to avoid trivial timing leak on length
-            return MessageDigest.isEqual(a, a) && false;
-        }
         return MessageDigest.isEqual(a, b);
     }
 }

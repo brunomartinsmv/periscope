@@ -84,13 +84,18 @@ public class HealthResource {
             if (children == null) {
                 return false;
             }
+            boolean sawSegments = false;
             for (File child : children) {
-                if (child.isFile() && child.getName().startsWith("segments") && Files.isReadable(child.toPath())) {
-                    return true;
+                if (child.isFile() && child.getName().startsWith("segments")) {
+                    sawSegments = true;
+                    if (Files.isReadable(child.toPath())) {
+                        return true;
+                    }
                 }
             }
-            // Empty but writable index dir is acceptable before first import/reindex
-            return dir.canWrite();
+            // Empty but writable index dir is acceptable before first import/reindex,
+            // but an existing unreadable segments file means the index is broken.
+            return !sawSegments;
         } catch (RuntimeException ex) {
             return false;
         }

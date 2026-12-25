@@ -3,8 +3,6 @@ package br.ufmt.periscope.api.filter;
 import br.ufmt.periscope.api.ApiException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.ws.rs.BadRequestException;
-import jakarta.ws.rs.NotAuthorizedException;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
@@ -25,13 +23,7 @@ public class ApiExceptionMapper implements ExceptionMapper<Exception> {
     public Response toResponse(Exception exception) {
         JsonProcessingException jsonEx = findCause(exception, JsonProcessingException.class);
         if (jsonEx != null) {
-            String message = jsonEx.getOriginalMessage();
-            if (message == null || message.isBlank()) {
-                message = "Malformed JSON";
-            } else if (message.length() > 200) {
-                message = message.substring(0, 200);
-            }
-            return json(400, "Invalid JSON: " + message);
+            return invalidJsonResponse(jsonEx);
         }
         if (exception instanceof BadRequestException
                 || exception instanceof IllegalArgumentException) {
@@ -63,14 +55,18 @@ public class ApiExceptionMapper implements ExceptionMapper<Exception> {
         if (exception instanceof ApiException api) {
             return json(api.getStatus(), api.getMessage());
         }
-        if (exception instanceof NotFoundException) {
-            return json(404, exception.getMessage() != null ? exception.getMessage() : "Not found");
-        }
-        if (exception instanceof NotAuthorizedException) {
-            return json(401, "Unauthorized");
-        }
         LOG.log(Level.SEVERE, "Unhandled API exception", exception);
         return json(500, "Internal server error");
+    }
+
+    static Response invalidJsonResponse(JsonProcessingException jsonEx) {
+        String message = jsonEx.getOriginalMessage();
+        if (message == null || message.isBlank()) {
+            message = "Malformed JSON";
+        } else if (message.length() > 200) {
+            message = message.substring(0, 200);
+        }
+        return json(400, "Invalid JSON: " + message);
     }
 
     private static <T extends Throwable> T findCause(Throwable ex, Class<T> type) {

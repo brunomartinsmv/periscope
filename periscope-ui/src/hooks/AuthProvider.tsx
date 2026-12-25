@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import * as authApi from '../api/auth';
 import {
   clearSession,
-  getStoredToken,
   setStoredToken,
   setUnauthorizedHandler,
 } from '../api/client';
@@ -12,17 +12,17 @@ import { AuthContext, type AuthContextValue } from './authContext';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const [token, setToken] = useState<string | null>(() => getStoredToken());
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
   const handleUnauthorized = useCallback(() => {
     clearSession();
-    setToken(null);
+    queryClient.clear();
     setUser(null);
     setLoading(false);
     navigate('/login', { replace: true });
-  }, [navigate]);
+  }, [navigate, queryClient]);
 
   useEffect(() => {
     setUnauthorizedHandler(handleUnauthorized);
@@ -40,7 +40,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         if (!cancelled) {
           clearSession();
-          setToken(null);
           setUser(null);
         }
       } finally {
@@ -56,11 +55,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const result = await authApi.login({ username, password });
+    queryClient.clear();
     setStoredToken(result.token);
     setLoading(false);
-    setToken(result.token);
     setUser(result.user);
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try {
@@ -69,42 +68,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // discard session locally regardless of server response
     } finally {
       clearSession();
-      setToken(null);
+      queryClient.clear();
       setUser(null);
       setLoading(false);
       navigate('/login', { replace: true });
     }
-  }, [navigate]);
-
-  const refreshUser = useCallback(async () => {
-    const me = await authApi.me();
-    setUser(me);
-  }, []);
-
-  const updateCurrentUser = useCallback((nextUser: User) => {
-    setUser(nextUser);
-  }, []);
+  }, [navigate, queryClient]);
 
   const updateSession = useCallback((nextToken: string, nextUser: User) => {
     setStoredToken(nextToken);
-    setToken(nextToken);
     setUser(nextUser);
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
-      token,
       isAuthenticated: !!user,
       isAdmin: user?.userLevel === 'ADMIN',
       loading,
       login,
       logout,
-      refreshUser,
-      updateCurrentUser,
       updateSession,
     }),
-    [user, token, loading, login, logout, refreshUser, updateCurrentUser, updateSession],
+    [user, loading, login, logout, updateSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

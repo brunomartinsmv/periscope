@@ -7,7 +7,7 @@ import br.ufmt.periscope.repository.CountryRepository;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.List;
@@ -93,6 +93,35 @@ class ESPACENETPatentImporterTest {
     @Test
     void providerIsEspacenet() {
         assertThat(importer.provider()).isEqualTo("ESPACENET");
+    }
+
+    @Test
+    void rejectsEmptyStreamAndShortXls() throws Exception {
+        assertThat(importer.initWithStream(new ByteArrayInputStream(new byte[0]))).isFalse();
+
+        try (HSSFWorkbook wb = new HSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            wb.createSheet("Short").createRow(0).createCell(0).setCellValue("Header only");
+            wb.write(out);
+            assertThat(importer.initWithStream(new ByteArrayInputStream(out.toByteArray()))).isFalse();
+        }
+    }
+
+    @Test
+    void importsCsvWithEmbeddedQuotesAndBlankFields() {
+        String csv = "\"Title\",\"Publication number\",\"Publication date\",\"Inventors\",\"Applicants\","
+                + "\"IPC\",\"CPC\",\"Application number\",\"Application date\",\"Priority\"\n"
+                + "\"\"\"Smart\"\", Panel\",\"BR20220001\",\"2022-04-01\",\"SILVA [BR]\",\"UFMT [BR]\","
+                + "\"\",\"Y02E10/50\",\"BR20210001\",\"20210101\",\"\"\n";
+        assertThat(importer.initWithStream(
+                new ByteArrayInputStream(csv.getBytes(StandardCharsets.UTF_8)))).isTrue();
+        List<Patent> patents = collect(importer);
+        assertThat(patents).hasSize(1);
+        Patent p = patents.get(0);
+        assertThat(p.getTitleSelect()).isEqualTo("\"SMART\", PANEL");
+        assertThat(p.getClassifications()).isEmpty();
+        assertThat(p.getCpcClassifications()).extracting(c -> c.getValue()).containsExactly("Y02E10/50");
+        assertThat(p.getPriorities()).isEmpty();
     }
 
     private static byte[] buildEspacenetXls() throws IOException {

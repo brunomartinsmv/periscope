@@ -3,7 +3,6 @@ package br.ufmt.periscope.repository;
 import java.util.Collections;
 import java.util.List;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
@@ -20,15 +19,8 @@ import static dev.morphia.query.filters.Filters.eq;
 @Named
 public class ApplicantTypeRepository {
 
-//    private ResourceBundle bundle;
     private @Inject
     Datastore ds;
-
-    @PostConstruct
-    public void init() {
-//        Locale locale = FacesContext.getCurrentInstance().getViewRoot().getLocale();
-//        bundle = ResourceBundle.getBundle("messages", locale);
-    }
 
     public void createIfNotExists(ApplicantType type) {
         long count = ds.find(ApplicantType.class)
@@ -49,12 +41,4 @@ public class ApplicantTypeRepository {
         Collections.sort(ret);
         return ret;
     }
-
-//    public ResourceBundle getBundle() {
-//        return bundle;
-//    }
-//
-//    public void setBundle(ResourceBundle bundle) {
-//        this.bundle = bundle;
-//    }
 }

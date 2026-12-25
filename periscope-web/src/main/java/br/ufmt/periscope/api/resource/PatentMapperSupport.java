@@ -9,7 +9,13 @@ import br.ufmt.periscope.model.Country;
 import br.ufmt.periscope.model.Inventor;
 import br.ufmt.periscope.model.Patent;
 import br.ufmt.periscope.model.Priority;
+import br.ufmt.periscope.model.Project;
 import br.ufmt.periscope.repository.CountryRepository;
+import br.ufmt.periscope.repository.PatentRepository;
+import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.Projections;
+import dev.morphia.Datastore;
+import dev.morphia.query.FindOptions;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.time.Instant;
@@ -22,6 +28,12 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import org.bson.Document;
+import org.bson.types.ObjectId;
+import org.jboss.resteasy.plugins.providers.multipart.InputPart;
+
+import static dev.morphia.query.filters.Filters.eq;
 
 /**
  * Shared mapping and date-parsing utilities for patent REST endpoints.
@@ -85,10 +97,10 @@ public class PatentMapperSupport {
             applyClassifications(patent, mainClassification, classifications);
         }
         if (applicants != null) {
-            patent.setApplicants(mergeApplicants(patent.getApplicants(), applicants));
+            patent.setApplicants(mergeByName(patent.getApplicants(), applicants, Applicant::getName, Applicant::new));
         }
         if (inventors != null) {
-            patent.setInventors(mergeInventors(patent.getInventors(), inventors));
+            patent.setInventors(mergeByName(patent.getInventors(), inventors, Inventor::getName, Inventor::new));
         }
         if (priorities != null) {
             patent.setPriorities(mapPriorities(priorities));
@@ -102,16 +114,19 @@ public class PatentMapperSupport {
     }
 
     private void applyClassifications(Patent patent, String mainClassification, List<String> classifications) {
+        String previousMain = patent.getMainClassification() != null
+                ? patent.getMainClassification().getValue() : null;
+        boolean clearedMain = mainClassification != null && mainClassification.isBlank();
         String main = blankToNull(mainClassification);
-        if (main == null && patent.getMainClassification() != null && mainClassification == null) {
-            main = patent.getMainClassification().getValue();
+        if (main == null && previousMain != null && !clearedMain) {
+            main = previousMain;
         }
         List<Classification> result = new ArrayList<>();
         if (main != null) {
             Classification mainCls = new Classification(main, ClassificationType.ICAI);
             patent.setMainClassification(mainCls);
             result.add(mainCls);
-        } else if (mainClassification != null && mainClassification.isBlank()) {
+        } else if (clearedMain) {
             patent.setMainClassification(null);
         }
 
@@ -120,6 +135,7 @@ public class PatentMapperSupport {
             extras = patent.getClassifications().stream()
                     .filter(c -> c != null && c.getValue() != null)
                     .map(Classification::getValue)
+                    .filter(v -> !clearedMain || previousMain == null || !v.equalsIgnoreCase(previousMain))
                     .toList();
         }
         if (extras != null) {
@@ -137,44 +153,27 @@ public class PatentMapperSupport {
         patent.setClassifications(result);
     }
 
-    private List<Applicant> mergeApplicants(List<Applicant> existing, List<String> names) {
-        Map<String, Applicant> byUpperName = new LinkedHashMap<>();
+    private static <T> List<T> mergeByName(
+            List<T> existing,
+            List<String> names,
+            Function<T, String> nameGetter,
+            Function<String, T> factory) {
+        Map<String, T> byUpperName = new LinkedHashMap<>();
         if (existing != null) {
-            for (Applicant a : existing) {
-                if (a != null && a.getName() != null) {
-                    byUpperName.putIfAbsent(a.getName().toUpperCase(), a);
+            for (T item : existing) {
+                if (item != null && nameGetter.apply(item) != null) {
+                    byUpperName.putIfAbsent(nameGetter.apply(item).toUpperCase(), item);
                 }
             }
         }
-        List<Applicant> out = new ArrayList<>();
+        List<T> out = new ArrayList<>();
         for (String raw : names) {
             if (raw == null || raw.isBlank()) {
                 continue;
             }
             String upper = raw.trim().toUpperCase();
-            Applicant prev = byUpperName.get(upper);
-            out.add(prev != null ? prev : new Applicant(upper));
-        }
-        return out;
-    }
-
-    private List<Inventor> mergeInventors(List<Inventor> existing, List<String> names) {
-        Map<String, Inventor> byUpperName = new LinkedHashMap<>();
-        if (existing != null) {
-            for (Inventor i : existing) {
-                if (i != null && i.getName() != null) {
-                    byUpperName.putIfAbsent(i.getName().toUpperCase(), i);
-                }
-            }
-        }
-        List<Inventor> out = new ArrayList<>();
-        for (String raw : names) {
-            if (raw == null || raw.isBlank()) {
-                continue;
-            }
-            String upper = raw.trim().toUpperCase();
-            Inventor prev = byUpperName.get(upper);
-            out.add(prev != null ? prev : new Inventor(upper));
+            T prev = byUpperName.get(upper);
+            out.add(prev != null ? prev : factory.apply(upper));
         }
         return out;
     }
@@ -248,5 +247,74 @@ public class PatentMapperSupport {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    static int safeSkip(int page, int size) {
+        long skip = (long) page * size;
+        if (skip > Integer.MAX_VALUE) {
+            throw ApiException.badRequest("page is too large");
+        }
+        return (int) skip;
+    }
+
+    static String findPatentProjectId(Datastore ds, ObjectId oid) {
+        String collection = ds.getMapper().getEntityModel(Patent.class).getCollectionName();
+        Document raw = ds.getDatabase().getCollection(collection)
+                .find(Filters.eq("_id", oid))
+                .projection(Projections.include("project"))
+                .first();
+        if (raw == null) {
+            throw ApiException.notFound("Patent not found");
+        }
+        String projectId = PatentRepository.extractRefId(raw.get("project"));
+        if (projectId == null) {
+            throw ApiException.notFound("Patent has no project");
+        }
+        return projectId;
+    }
+
+    static Patent loadPatentByIdWithProjectStub(Datastore ds, ObjectId oid, String projectId) {
+        Patent patent = ds.find(Patent.class)
+                .filter(eq("_id", oid))
+                .first(new FindOptions().projection().exclude("project"));
+        if (patent == null) {
+            throw ApiException.notFound("Patent not found");
+        }
+        Project stub = new Project();
+        stub.setId(new ObjectId(projectId));
+        patent.setProject(stub);
+        return patent;
+    }
+
+    static LoadedPatent loadPatentWithProjectStub(Datastore ds, String id) {
+        if (id == null || !ObjectId.isValid(id)) {
+            throw ApiException.badRequest("Invalid patent id");
+        }
+        ObjectId oid = new ObjectId(id);
+        String projectId = findPatentProjectId(ds, oid);
+        Patent patent = loadPatentByIdWithProjectStub(ds, oid, projectId);
+        return new LoadedPatent(patent, projectId);
+    }
+
+    static String extractFileName(InputPart part) {
+        String header = part.getHeaders().getFirst("Content-Disposition");
+        if (header == null) {
+            return "upload";
+        }
+        for (String token : header.split(";")) {
+            if (token.trim().startsWith("filename")) {
+                String[] name = token.split("=", 2);
+                if (name.length > 1) {
+                    String cleaned = name[1].trim().replace("\"", "");
+                    if (!cleaned.isEmpty()) {
+                        return cleaned;
+                    }
+                }
+            }
+        }
+        return "upload";
+    }
+
+    record LoadedPatent(Patent patent, String projectId) {
     }
 }

@@ -129,11 +129,12 @@ public class HarmonizationResource {
         if (size <= 0 || size > 200) {
             size = 20;
         }
+        int skip = PatentMapperSupport.safeSkip(page, size);
         String kind = type.trim().toLowerCase();
         Map<String, String> filters = (q != null && !q.isBlank()) ? Map.of("name", q.trim()) : Map.of();
         if ("applicant".equals(kind)) {
             applicantRepository.setCurrentProject(project);
-            List<Applicant> items = applicantRepository.load(page * size, size, "documentCount", 1, filters);
+            List<Applicant> items = applicantRepository.load(skip, size, "documentCount", 1, filters);
             long total = applicantRepository.getCount();
             List<HarmonizationEntityDTO> dtos = items.stream()
                     .map(a -> new HarmonizationEntityDTO(
@@ -149,7 +150,7 @@ public class HarmonizationResource {
         }
         if ("inventor".equals(kind)) {
             inventorRepository.setCurrentProject(project);
-            List<Inventor> items = inventorRepository.load(page * size, size, "documentCount", 1, filters);
+            List<Inventor> items = inventorRepository.load(skip, size, "documentCount", 1, filters);
             long total = inventorRepository.getCount();
             List<HarmonizationEntityDTO> dtos = items.stream()
                     .map(i -> new HarmonizationEntityDTO(
@@ -200,7 +201,6 @@ public class HarmonizationResource {
         Rule rule = new Rule();
         rule.setProject(project);
         applyRuleFields(rule, request, true);
-        ruleRepository.setCurrentProject(project);
         ruleRepository.save(rule);
         return Response.status(Response.Status.CREATED).entity(RuleDTO.from(rule, projectId)).build();
     }
@@ -315,7 +315,7 @@ public class HarmonizationResource {
             if (request == null || request.name() == null || request.name().isBlank()) {
                 throw ApiException.badRequest("name is required");
             }
-            if (request.type() == null) {
+            if (request.type() == null || request.type().isBlank()) {
                 throw ApiException.badRequest("type is required (APPLICANT or INVENTOR)");
             }
         }

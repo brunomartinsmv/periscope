@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { useI18n } from '../i18n/useI18n';
 
 export function Loading({ label }: { label?: string }) {
@@ -8,10 +7,6 @@ export function Loading({ label }: { label?: string }) {
       {label ?? t('common.loading')}
     </div>
   );
-}
-
-export function EmptyState({ children }: { children: ReactNode }) {
-  return <div className="empty-block">{children}</div>;
 }
 
 export function ErrorAlert({ message }: { message: string }) {

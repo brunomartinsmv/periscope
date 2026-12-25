@@ -39,15 +39,25 @@ public class PATENTSCOPEPatentImporter implements PatentImporter {
 
     @Override
     public boolean initWithStream(InputStream is) {
+        if (is == null) {
+            return false;
+        }
         try {
             wb = new HSSFWorkbook(is);
+            if (wb.getNumberOfSheets() == 0) {
+                return false;
+            }
             sheet = wb.getSheetAt(0);
 
             rowIterator = sheet.iterator();
 
-            //Pulando primeiras linhas
-            rowIterator.next(); //Linha em branco
-            rowIterator.next(); //Consulta
+            //Pulando 2 primeiras linhas (Linha em branco, Consulta)
+            for (int i = 0; i < 2; i++) {
+                if (!rowIterator.hasNext()) {
+                    return false;
+                }
+                rowIterator.next();
+            }
 
         } catch (IOException ex) {
             //Se entrar aqui é porque o arquivo não está no padrão
@@ -103,7 +113,10 @@ public class PATENTSCOPEPatentImporter implements PatentImporter {
         nullCountry.setStates(null);
         switch (columnIndex) {
             case 0:
-                patent.setPublicationCountry(countryRepository.getCountryByAcronym(contentString.substring(0, 2)));
+                String trimmedPub = contentString.trim();
+                if (trimmedPub.length() >= 2) {
+                    patent.setPublicationCountry(countryRepository.getCountryByAcronym(trimmedPub.substring(0, 2).toUpperCase()));
+                }
                 patent.setPublicationNumber(contentString);
                 break;
             case 1:

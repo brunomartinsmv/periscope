@@ -52,11 +52,6 @@ describe('HarmonizationPage', () => {
         projectId: 'proj-1',
       },
     ]);
-    vi.mocked(harmApi.getSuggestions).mockResolvedValue({
-      type: 'applicant',
-      query: 'UFMT',
-      suggestions: ['UNIV FED MATO GROSSO'],
-    });
     vi.mocked(harmApi.createRule).mockResolvedValue({
       id: 'r-2',
       name: 'UFMT NEW',
@@ -68,6 +63,7 @@ describe('HarmonizationPage', () => {
       nature: 'public.university',
       projectId: 'proj-1',
     });
+    vi.mocked(harmApi.deleteRule).mockResolvedValue(undefined);
     vi.mocked(harmApi.undoRule).mockResolvedValue({
       undone: 1,
       ruleId: 'r-1',
@@ -121,6 +117,41 @@ describe('HarmonizationPage', () => {
     await user.click(screen.getByRole('button', { name: 'Desfazer' }));
     await waitFor(() => {
       expect(harmApi.undoRule).toHaveBeenCalledWith('proj-1', 'r-1');
+    });
+  });
+
+  it('shows entities load error, disables type selector during edit, and resets form when edited rule is deleted', async () => {
+    vi.mocked(harmApi.listEntities).mockRejectedValueOnce(new Error('Entities backend down'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <I18nProvider initialLocale="pt-BR">
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/projects/proj-1/harmonization']}>
+            <Routes>
+              <Route path="/projects/:id/harmonization" element={<HarmonizationPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('error-alert')).toHaveTextContent('Entities backend down');
+      expect(screen.getByTestId('rules-table')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    expect(screen.getByTestId('rule-name')).toHaveValue('UFMT');
+    expect(screen.getByLabelText('Tipo')).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Excluir' }));
+    await waitFor(() => {
+      expect(harmApi.deleteRule).toHaveBeenCalledWith('proj-1', 'r-1');
+      expect(screen.getByTestId('rule-name')).toHaveValue('');
+      expect(screen.getByLabelText('Tipo')).not.toBeDisabled();
     });
   });
 });

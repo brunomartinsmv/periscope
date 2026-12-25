@@ -16,10 +16,6 @@ public class StateDistribuitionReport {
     private @Inject
     StateDistribuitionRepository repo;
 
-    public ChartSeries StateDistribuitionSeries(Project currentProject) {
-        return StateDistribuitionSeries(currentProject, null);
-    }
-
     public ChartSeries StateDistribuitionSeries(Project currentProject, Filters filtro) {
         ChartSeries series = new ChartSeries("Distribuição por Estados");
         List<Pair> i = repo.getStateDistribuitions(currentProject, filtro);

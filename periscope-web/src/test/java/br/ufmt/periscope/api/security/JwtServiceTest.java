@@ -101,4 +101,25 @@ class JwtServiceTest {
         assertThat(claims.mustChangePassword()).isTrue();
         assertThat(claims.tokenVersion()).isEqualTo(3L);
     }
+
+    @Test
+    void rejectsTrailingDotNullJsonHeaderAndInvalidExpirationHours() {
+        assertThatThrownBy(() -> jwtService.parseAndValidate("a.b.c."))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        String nullHeader = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("null".getBytes(StandardCharsets.UTF_8));
+        String payload = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"sub\":\"admin\",\"exp\":9999999999,\"iat\":1}".getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> jwtService.parseAndValidate(nullHeader + "." + payload + ".sig"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        JwtService svc = new JwtService();
+        svc.init(Map.of("PERISCOPE_JWT_EXPIRATION_HOURS", "0")::get);
+        assertThat(svc.getExpirationSeconds()).isEqualTo(8L * 3600L);
+
+        JwtService overflowSvc = new JwtService();
+        overflowSvc.init(Map.of("PERISCOPE_JWT_EXPIRATION_HOURS", "9999999999999999")::get);
+        assertThat(overflowSvc.getExpirationSeconds()).isEqualTo(8L * 3600L);
+    }
 }

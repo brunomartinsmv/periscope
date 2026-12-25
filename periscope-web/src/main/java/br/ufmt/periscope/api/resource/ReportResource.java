@@ -249,12 +249,13 @@ public class ReportResource {
         if (size <= 0 || size > 200) {
             size = 20;
         }
+        int skip = PatentMapperSupport.safeSkip(page, size);
         Map<String, String> filters = new HashMap<>();
         if (q != null && !q.isBlank()) {
             filters.put("titleSelect", q.trim());
         }
         PatentRepository.PatentPage result = patentRepository.loadBrazilianPage(
-                project, false, page * size, size, "publicationDate", 1, filters);
+                project, false, skip, size, "publicationDate", 1, filters);
         return PageDTO.of(
                 result.content().stream().map(p -> PatentDTO.from(p, projectId)).toList(),
                 page, size, result.total());

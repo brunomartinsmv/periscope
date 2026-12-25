@@ -1,5 +1,6 @@
 package br.ufmt.periscope.util;
 
+import java.util.function.Function;
 import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -7,6 +8,9 @@ import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.inject.Singleton;
 
+import com.mongodb.ConnectionString;
+import com.mongodb.MongoClientSettings;
+import com.mongodb.MongoCredential;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.gridfs.GridFSBucket;
@@ -36,8 +40,28 @@ public class Resources {
     @Produces
     @Singleton
     public MongoClient createMongoClient() {
-        String uri = System.getenv().getOrDefault("MONGODB_URI", DEFAULT_URI);
-        return MongoClients.create(uri);
+        return MongoClients.create(buildClientSettings(System::getenv));
+    }
+
+    public static MongoClientSettings buildClientSettings(Function<String, String> env) {
+        String rawUri = env.apply("MONGODB_URI");
+        String uri = (rawUri == null || rawUri.isBlank()) ? DEFAULT_URI : rawUri;
+        ConnectionString connectionString = new ConnectionString(uri);
+        MongoClientSettings.Builder builder = MongoClientSettings.builder()
+                .applyConnectionString(connectionString);
+        String username = env.apply("MONGODB_USERNAME");
+        String password = env.apply("MONGODB_PASSWORD");
+        if (connectionString.getCredential() == null
+                && username != null && !username.isEmpty()
+                && password != null) {
+            String authSource = env.apply("MONGODB_AUTH_SOURCE");
+            if (authSource == null || authSource.isBlank()) {
+                authSource = "admin";
+            }
+            builder.credential(MongoCredential.createCredential(
+                    username, authSource.trim(), password.toCharArray()));
+        }
+        return builder.build();
     }
 
     @Produces

@@ -4,7 +4,6 @@ import br.ufmt.periscope.api.ApiException;
 import br.ufmt.periscope.api.dto.ChangePasswordRequest;
 import br.ufmt.periscope.api.dto.LoginRequest;
 import br.ufmt.periscope.api.dto.LoginResponse;
-import br.ufmt.periscope.api.dto.UserDTO;
 import br.ufmt.periscope.api.security.ApiSecuritySupport;
 import br.ufmt.periscope.api.security.AuthService;
 import br.ufmt.periscope.api.security.JwtAuthFilter;

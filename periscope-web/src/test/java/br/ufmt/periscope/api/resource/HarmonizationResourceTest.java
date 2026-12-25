@@ -153,4 +153,18 @@ class HarmonizationResourceTest {
         assertThat(page.content().get(0).name()).isEqualTo("ACME");
         assertThat(page.content().get(0).documentCount()).isEqualTo(4);
     }
+
+    @Test
+    void createRuleRejectsBlankTypeAndListEntitiesRejectsSkipOverflow() {
+        RuleRequest blankType = new RuleRequest("ACME", null, "   ", Set.of("A"), null, null, null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> resource.createRule(project.getId().toString(), blankType, secCtx))
+                .isInstanceOf(br.ufmt.periscope.api.ApiException.class)
+                .satisfies(ex -> assertThat(((br.ufmt.periscope.api.ApiException) ex).getStatus()).isEqualTo(400));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> resource.listEntities(project.getId().toString(), "applicant", 107374183, 20, null, secCtx))
+                .isInstanceOf(br.ufmt.periscope.api.ApiException.class)
+                .satisfies(ex -> assertThat(((br.ufmt.periscope.api.ApiException) ex).getStatus()).isEqualTo(400));
+    }
 }

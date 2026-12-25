@@ -2,7 +2,6 @@ package br.ufmt.periscope.filter;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.FilterConfig;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
@@ -10,6 +9,7 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.annotation.WebFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.util.Set;
 
 /**
  * Serves {@code /app/index.html} for client-side routes of the React SPA
@@ -18,6 +18,10 @@ import java.io.IOException;
  */
 @WebFilter(urlPatterns = {"/app/*"})
 public class SpaFallbackFilter implements Filter {
+
+    private static final Set<String> STATIC_EXTENSIONS = Set.of(
+            "js", "css", "map", "ico", "png", "jpg", "jpeg", "gif", "svg",
+            "webp", "woff", "woff2", "ttf", "eot", "json", "txt", "html");
 
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
@@ -45,31 +49,6 @@ public class SpaFallbackFilter implements Filter {
         if (dot < 0) {
             return false;
         }
-        String ext = path.substring(dot + 1).toLowerCase();
-        return ext.equals("js")
-                || ext.equals("css")
-                || ext.equals("map")
-                || ext.equals("ico")
-                || ext.equals("png")
-                || ext.equals("jpg")
-                || ext.equals("jpeg")
-                || ext.equals("gif")
-                || ext.equals("svg")
-                || ext.equals("webp")
-                || ext.equals("woff")
-                || ext.equals("woff2")
-                || ext.equals("ttf")
-                || ext.equals("eot")
-                || ext.equals("json")
-                || ext.equals("txt")
-                || ext.equals("html");
-    }
-
-    @Override
-    public void init(FilterConfig filterConfig) {
-    }
-
-    @Override
-    public void destroy() {
+        return STATIC_EXTENSIONS.contains(path.substring(dot + 1).toLowerCase());
     }
 }

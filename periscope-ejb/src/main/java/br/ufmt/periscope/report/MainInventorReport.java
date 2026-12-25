@@ -7,8 +7,6 @@ import jakarta.inject.Inject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Named;
 
-import br.ufmt.periscope.report.ChartSeries;
-
 import br.ufmt.periscope.model.Project;
 import br.ufmt.periscope.repository.InventorRepository;
 import br.ufmt.periscope.util.Filters;
@@ -34,9 +32,5 @@ public class MainInventorReport {
         }
 
         return series;
-    }
-
-    public InventorRepository getRepo() {
-        return repo;
     }
 }

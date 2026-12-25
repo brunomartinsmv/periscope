@@ -48,11 +48,6 @@ public record ProjectDTO(
         );
     }
 
-    public static ProjectDTO from(Project project) {
-        int count = project.getPatents() != null ? project.getPatents().size() : 0;
-        return from(project, count);
-    }
-
     private static Instant toInstant(Date date) {
         return date == null ? null : date.toInstant();
     }

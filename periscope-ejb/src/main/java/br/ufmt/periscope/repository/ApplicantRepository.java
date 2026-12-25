@@ -7,22 +7,17 @@ import br.ufmt.periscope.model.Country;
 import br.ufmt.periscope.model.Patent;
 import br.ufmt.periscope.model.Project;
 import br.ufmt.periscope.model.State;
+import br.ufmt.periscope.report.Pair;
 import br.ufmt.periscope.util.Filters;
-import com.google.common.collect.HashMultiset;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Accumulators;
 import com.mongodb.client.model.Aggregates;
-import com.mongodb.client.model.Projections;
 import dev.morphia.Datastore;
-import dev.morphia.query.FindOptions;
-import dev.morphia.query.Sort;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,12 +32,13 @@ import org.bson.conversions.Bson;
 @Named
 public class ApplicantRepository {
 
+    record PagedDocs(List<Document> items, int total) {
+    }
+
     private @Inject
     Datastore ds;
     private Project currentProject;
     private int count;
-    private List<Applicant> list;
-    private Integer searchType;
     private @Inject
     FuzzyTokenSimilaritySearch fs;
 
@@ -50,107 +46,11 @@ public class ApplicantRepository {
         return ds.getCollection(Patent.class).withDocumentClass(Document.class);
     }
 
-    /**
-     * Method that query an applicant by its name.
-     *
-     * @param name String - Name of the applicant to be got.
-     * @return Applicant
-     */
-    public Applicant getApplicantByName(String name) {
-        long docCount = ds.find(Patent.class)
-                .filter(dev.morphia.query.filters.Filters.elemMatch("applicants",
-                        dev.morphia.query.filters.Filters.eq("name", name)))
-                .count();
-        Patent patent = ds.find(Patent.class)
-                .filter(dev.morphia.query.filters.Filters.elemMatch("applicants",
-                        dev.morphia.query.filters.Filters.eq("name", name)))
-                .first();
-        if (patent != null && patent.getApplicants() != null) {
-            for (Applicant applicant : patent.getApplicants()) {
-                if (applicant.getName() != null && applicant.getName().equals(name)) {
-                    applicant.setDocumentCount((int) docCount);
-                    return applicant;
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Method responsible to get the applicants from database.
-     *
-     * @param project Project - Project in which the applicant most be searched.
-     * @return List&lt;String&gt; - List with the applicants queried.
-     */
-    public List<Applicant> getApplicants(Project project) {
-        Map<String, Applicant> map = new HashMap<String, Applicant>();
-        HashMultiset<String> bag = HashMultiset.create();
-
-        FindOptions options = new FindOptions();
-        options.projection().include("applicants");
-        options.sort(Sort.ascending("applicants.name"));
-
-        List<Patent> patents = ds.find(Patent.class)
-                .filter(dev.morphia.query.filters.Filters.eq("project", project),
-                        dev.morphia.query.filters.Filters.exists("applicants"))
-                .iterator(options)
-                .toList();
-
-        for (Patent patent : patents) {
-            if (patent.getApplicants() == null) {
-                continue;
-            }
-            for (Applicant pa : patent.getApplicants()) {
-                bag.add(pa.getName());
-                pa.setDocumentCount(bag.count(pa.getName()));
-                map.put(pa.getName(), pa);
-            }
-        }
-        List<Applicant> ret = new ArrayList<Applicant>(map.values());
-        Collections.sort(ret);
-        return ret;
-    }
-
-    /**
-     * Method responsible to get the applicants from database.
-     *
-     * @param project Project - Project in which the applicant most be searched.
-     * @param begins String - The applicant name must begins with this string
-     * @return List&lt;String&gt; - List with the applicants queried.
-     */
     public List<String> getApplicants(Project project, String begins) {
-        List<Bson> pipeline = new ArrayList<Bson>();
-        pipeline.add(Aggregates.match(com.mongodb.client.model.Filters.and(
-                com.mongodb.client.model.Filters.eq("project.$id", project.getId()),
-                com.mongodb.client.model.Filters.eq("blacklisted", false))));
-        pipeline.add(Aggregates.unwind("$applicants"));
-        pipeline.add(Aggregates.match(com.mongodb.client.model.Filters.regex(
-                "applicants.name", "^" + java.util.regex.Pattern.quote(begins != null ? begins : ""), "i")));
-        pipeline.add(Aggregates.project(Projections.include("applicants")));
-        pipeline.add(Aggregates.group("$applicants.name"));
-
-        List<Document> output = patentDocs().aggregate(pipeline).into(new ArrayList<Document>());
-        List<String> lista = new ArrayList<String>();
-        for (Document applicant : output) {
-            Object id = applicant.get("_id");
-            if (id != null) {
-                lista.add(id.toString());
-            }
-        }
-        return lista;
+        return autocompleteNames(patentDocs(), project, "applicants", begins);
     }
 
-    /**
-     * Method responsible to update the mainApplicant collection with an
-     * aggregation pipeline (replaces legacy MapReduce).
-     *
-     * Produces documents {@code {_id: applicantName, value: count}} consumed by
-     * {@code MainApplicantReport}.
-     *
-     * @param currentProject Project - Current Project.
-     * @param filtro Filters - filters to be applied in the query.
-     */
-    public void updateMainApplicants(Project currentProject, Filters filtro) {
+    public List<Pair> getMainApplicants(Project currentProject, int limit, Filters filtro) {
         Document match = new Document("project.$id", currentProject.getId())
                 .append("blacklisted", false)
                 .append("applicants", new Document("$exists", true));
@@ -163,33 +63,32 @@ public class ApplicantRepository {
                 match.append(dateField,
                         new Document("$gte", filtro.getInicio()).append("$lte", filtro.getFim()));
             }
-            if (filtro.getApplicantType() != null && !filtro.getApplicantType().isEmpty()) {
-                match.append("$or", Arrays.asList(
-                        new Document("applicants.type.name", filtro.getApplicantType()),
-                        new Document("applicants.nature.name", filtro.getApplicantType())));
-            }
         }
 
-        List<Bson> pipeline = Arrays.<Bson>asList(
-                Aggregates.match(match),
-                Aggregates.unwind("$applicants"),
-                Aggregates.group("$applicants.name", Accumulators.sum("value", 1.0)),
-                Aggregates.out("mainApplicant"));
+        List<Bson> pipeline = new ArrayList<>();
+        pipeline.add(Aggregates.match(match));
+        pipeline.add(Aggregates.unwind("$applicants"));
+        if (filtro != null && filtro.getApplicantType() != null && !filtro.getApplicantType().isEmpty()) {
+            pipeline.add(Aggregates.match(new Document("$or", Arrays.asList(
+                    new Document("applicants.type.name", filtro.getApplicantType()),
+                    new Document("applicants.nature.name", filtro.getApplicantType())))));
+        }
+        pipeline.add(Aggregates.group("$applicants.name", Accumulators.sum("value", 1)));
+        pipeline.add(Aggregates.sort(new Document("value", -1)));
+        pipeline.add(Aggregates.limit(limit));
 
-        patentDocs().aggregate(pipeline).toCollection();
+        List<Document> output = patentDocs().aggregate(pipeline).into(new ArrayList<>());
+        List<Pair> pairs = new ArrayList<>();
+        for (Document doc : output) {
+            Object id = doc.get("_id");
+            if (id == null) {
+                continue;
+            }
+            pairs.add(new Pair(id.toString(), toInt(doc.get("value"))));
+        }
+        return pairs;
     }
 
-    /**
-     * Method responsible for searching with <i>LUCENE</i> the suggestions of
-     * Applicants for the harmonization.
-     *
-     * @param project Project - Project where the suggestions should be
-     * searched.
-     * @param top int - Maximum amount of names to be returned.
-     * @param names String - Names of applicants to be queried.
-     * @return Set&lt;String&gt; - Set of applicants names suggested by the
-     * query
-     */
     public Set<String> getApplicantSugestions(Project project, int top, String... names) {
         Set<String> results = new HashSet<String>();
 
@@ -204,63 +103,15 @@ public class ApplicantRepository {
         return results;
     }
 
-    /**
-     * Method responsible to search the data to fill the LazyTable of
-     * <b>Applicants</b>
-     *
-     * @param first int - The offset of the query.
-     * @param pageSize int - The limit of applicant in each page.
-     * @param sortField String - Name of the column to be sorted.
-     * @param sortOrder int - The Sort order of the column.
-     * @param filters Map&lt;String, String&gt; - Map with the column and values
-     * of the filters in the table.
-     * @param list List&lt;Applicant&gt; - List with the applicants that should
-     * not be queried.
-     * @return List&lt;Applicant&gt; - List of the applicants to be put in the
-     * table.
-     */
     public List<Applicant> load(int first, int pageSize, String sortField, int sortOrder,
             Map<String, String> filters, List<Applicant> list) {
-
-        Document matchProj = new Document("project.$id", currentProject.getId())
-                .append("blacklisted", false);
-
-        List<Bson> parametros = new ArrayList<Bson>();
-        List<Bson> parametrosGroup = new ArrayList<Bson>();
-
-        parametros.add(Aggregates.unwind("$applicants"));
-        parametrosGroup.add(Aggregates.unwind("$applicants"));
-
-        if (filters != null && !filters.entrySet().isEmpty()) {
-            Document matchFilterItem = new Document();
-            for (Map.Entry<String, String> entry : filters.entrySet()) {
-                String column = entry.getKey();
-                String value = java.util.regex.Pattern.quote(entry.getValue());
-                Document regexDoc;
-                if (searchType != null && searchType.equals(1)) {
-                    regexDoc = new Document("$regex", "^" + value).append("$options", "i");
-                } else {
-                    regexDoc = new Document("$regex", value).append("$options", "i");
-                }
-                matchFilterItem.put("applicants." + column, regexDoc);
-            }
-            Bson matchSearch = Aggregates.match(matchFilterItem);
-            parametros.add(matchSearch);
-            parametrosGroup.add(matchSearch);
-        }
-
+        List<String> excludedNames = null;
         if (list != null && !list.isEmpty()) {
-            List<String> names = new ArrayList<String>();
+            excludedNames = new ArrayList<>();
             for (Applicant ap : list) {
-                names.add(ap.getName());
+                excludedNames.add(ap.getName());
             }
-            Document matchFilter = new Document("applicants.name",
-                    new Document("$nin", names));
-            Bson matchEdit = Aggregates.match(matchFilter);
-            parametros.add(matchEdit);
-            parametrosGroup.add(matchEdit);
         }
-
         Document idData = new Document("name", "$applicants.name")
                 .append("country", "$applicants.country")
                 .append("state", "$applicants.state")
@@ -268,51 +119,14 @@ public class ApplicantRepository {
                 .append("type", "$applicants.type")
                 .append("nature", "$applicants.nature")
                 .append("harmonized", "$applicants.harmonized");
-        Document groupFields = new Document("_id", idData)
-                .append("documentCount", new Document("$sum", 1));
-        Bson group = new Document("$group", groupFields);
-        parametros.add(group);
-        parametrosGroup.add(group);
 
-        Document groupTotalFields = new Document("_id", "nome")
-                .append("documentCount", new Document("$sum", 1));
-        parametrosGroup.add(new Document("$group", groupTotalFields));
-
-        if (sortField != null) {
-            if ("documentCount".equals(sortField)) {
-                parametros.add(Aggregates.sort(new Document(sortField, sortOrder == 0 ? 1 : -1)));
-            } else {
-                parametros.add(Aggregates.sort(
-                        new Document("_id." + sortField, sortOrder == 0 ? 1 : -1)));
-            }
-        } else {
-            parametros.add(Aggregates.sort(new Document("_id.name", 1)));
-        }
-
-        parametros.add(Aggregates.skip(first));
-        parametros.add(Aggregates.limit(pageSize));
-
-        List<Bson> totalPipeline = new ArrayList<Bson>();
-        totalPipeline.add(Aggregates.match(matchProj));
-        totalPipeline.addAll(parametrosGroup);
-
-        this.setCount(0);
-        List<Document> outputListTotal = patentDocs().aggregate(totalPipeline)
-                .into(new ArrayList<Document>());
-        for (Document result : outputListTotal) {
-            this.setCount(toInt(result.get("documentCount")));
-            break;
-        }
-
-        List<Bson> pagePipeline = new ArrayList<Bson>();
-        pagePipeline.add(Aggregates.match(matchProj));
-        pagePipeline.addAll(parametros);
-
-        List<Document> outputList = patentDocs().aggregate(pagePipeline)
-                .into(new ArrayList<Document>());
+        PagedDocs page = runPagedEntityQuery(
+                patentDocs(), currentProject, "applicants", idData,
+                filters, excludedNames, first, pageSize, sortField, sortOrder);
+        this.setCount(page.total());
 
         List<Applicant> datasource = new ArrayList<Applicant>();
-        for (Document aux : outputList) {
+        for (Document aux : page.items()) {
             Document result = aux.get("_id", Document.class);
             if (result == null) {
                 continue;
@@ -365,46 +179,99 @@ public class ApplicantRepository {
         return datasource;
     }
 
-    /**
-     * Method responsible to search the data to fill the LazyTable of
-     * <b>Applicants</b>
-     *
-     * @param first int - The offset of the query.
-     * @param pageSize int - The limit of applicant in each page.
-     * @param sortField String - Name of the column to be sorted.
-     * @param sortOrder int - The Sort order of the column.
-     * @param filters Map&lt;String, String&gt; - Map with the column and values
-     * of the filters in the table.
-     * @return List&lt;Applicant&gt; - List of the applicants to be put in the
-     * table.
-     */
     public List<Applicant> load(int first, int pageSize, String sortField, int sortOrder,
             Map<String, String> filters) {
         return load(first, pageSize, sortField, sortOrder, filters, null);
     }
 
-    /**
-     * Method responsible to verify the existence of an applicant in a project.
-     *
-     * @param applicant - Applicant to be verified.
-     * @return boolean - The existence or not of an applicant in a project.
-     */
-    public boolean exists(Applicant applicant) {
-        List<Bson> pipeline = new ArrayList<Bson>();
-        pipeline.add(Aggregates.match(new Document("project.$id", currentProject.getId())
-                .append("blacklisted", false)));
-        pipeline.add(Aggregates.unwind("$applicants"));
-        pipeline.add(Aggregates.match(new Document("applicants.country.acronym",
-                applicant.getCountry().getAcronym())
-                .append("applicants.name", applicant.getName())));
-        pipeline.add(Aggregates.group(new Document("name", "$applicants.name")));
+    static List<String> autocompleteNames(
+            MongoCollection<Document> coll, Project project, String arrayField, String begins) {
+        List<Bson> pipeline = new ArrayList<>();
+        pipeline.add(Aggregates.match(com.mongodb.client.model.Filters.and(
+                com.mongodb.client.model.Filters.eq("project.$id", project.getId()),
+                com.mongodb.client.model.Filters.eq("blacklisted", false))));
+        pipeline.add(Aggregates.unwind("$" + arrayField));
+        pipeline.add(Aggregates.match(com.mongodb.client.model.Filters.regex(
+                arrayField + ".name", "^" + java.util.regex.Pattern.quote(begins != null ? begins : ""), "i")));
+        pipeline.add(Aggregates.group("$" + arrayField + ".name"));
 
-        List<Document> outputList = patentDocs().aggregate(pipeline)
-                .into(new ArrayList<Document>());
-        return outputList.isEmpty();
+        List<Document> output = coll.aggregate(pipeline).into(new ArrayList<>());
+        List<String> lista = new ArrayList<>();
+        for (Document doc : output) {
+            Object id = doc.get("_id");
+            if (id != null) {
+                lista.add(id.toString());
+            }
+        }
+        return lista;
     }
 
-    private static int toInt(Object value) {
+    static PagedDocs runPagedEntityQuery(
+            MongoCollection<Document> coll,
+            Project project,
+            String arrayField,
+            Document idData,
+            Map<String, String> filters,
+            List<String> excludedNames,
+            int first,
+            int pageSize,
+            String sortField,
+            int sortOrder) {
+        Document matchProj = new Document("project.$id", project.getId())
+                .append("blacklisted", false);
+
+        List<Bson> sharedStages = new ArrayList<>();
+        sharedStages.add(Aggregates.unwind("$" + arrayField));
+
+        if (filters != null && !filters.isEmpty()) {
+            Document matchFilterItem = new Document();
+            for (Map.Entry<String, String> entry : filters.entrySet()) {
+                String value = java.util.regex.Pattern.quote(entry.getValue());
+                matchFilterItem.put(arrayField + "." + entry.getKey(),
+                        new Document("$regex", value).append("$options", "i"));
+            }
+            sharedStages.add(Aggregates.match(matchFilterItem));
+        }
+
+        if (excludedNames != null && !excludedNames.isEmpty()) {
+            sharedStages.add(Aggregates.match(
+                    new Document(arrayField + ".name", new Document("$nin", excludedNames))));
+        }
+
+        Document groupFields = new Document("_id", idData)
+                .append("documentCount", new Document("$sum", 1));
+        sharedStages.add(new Document("$group", groupFields));
+
+        List<Bson> totalPipeline = new ArrayList<>();
+        totalPipeline.add(Aggregates.match(matchProj));
+        totalPipeline.addAll(sharedStages);
+        totalPipeline.add(new Document("$group",
+                new Document("_id", "nome").append("documentCount", new Document("$sum", 1))));
+
+        int total = 0;
+        List<Document> outputListTotal = coll.aggregate(totalPipeline).into(new ArrayList<>());
+        for (Document result : outputListTotal) {
+            total = toInt(result.get("documentCount"));
+            break;
+        }
+
+        List<Bson> pagePipeline = new ArrayList<>();
+        pagePipeline.add(Aggregates.match(matchProj));
+        pagePipeline.addAll(sharedStages);
+        if (sortField != null) {
+            String sortKey = "documentCount".equals(sortField) ? sortField : "_id." + sortField;
+            pagePipeline.add(Aggregates.sort(new Document(sortKey, sortOrder == 0 ? 1 : -1)));
+        } else {
+            pagePipeline.add(Aggregates.sort(new Document("_id.name", 1)));
+        }
+        pagePipeline.add(Aggregates.skip(first));
+        pagePipeline.add(Aggregates.limit(pageSize));
+
+        List<Document> items = coll.aggregate(pagePipeline).into(new ArrayList<>());
+        return new PagedDocs(items, total);
+    }
+
+    static int toInt(Object value) {
         if (value == null) {
             return 0;
         }
@@ -428,21 +295,5 @@ public class ApplicantRepository {
 
     public void setCurrentProject(Project currentProject) {
         this.currentProject = currentProject;
-    }
-
-    public List<Applicant> getList() {
-        return list;
-    }
-
-    public void setList(List<Applicant> list) {
-        this.list = list;
-    }
-
-    public Integer getSearchType() {
-        return searchType;
-    }
-
-    public void setSearchType(Integer searchType) {
-        this.searchType = searchType;
     }
 }

@@ -2,9 +2,12 @@ package br.ufmt.periscope.model;
 
 import dev.morphia.annotations.Embedded;
 import java.io.Serializable;
+import java.util.Comparator;
 
 @Embedded
 public class State implements Serializable, Comparable<State> {
+
+    private static final Comparator<String> NULL_SAFE_STR = Comparator.nullsFirst(Comparator.naturalOrder());
 
     private String name;
     private String acronym;
@@ -36,14 +39,14 @@ public class State implements Serializable, Comparable<State> {
 
     @Override
     public int compareTo(State o) {
-        int ret;
-        ret = this.name.compareTo(o.name);
-        if (ret == 0) {
-            if (this.acronym != null) {
-                return this.acronym.compareTo(o.acronym);
-            }
+        if (o == null) {
+            return 1;
         }
-        return ret;
+        int ret = NULL_SAFE_STR.compare(this.name, o.name);
+        if (ret != 0) {
+            return ret;
+        }
+        return NULL_SAFE_STR.compare(this.acronym, o.acronym);
     }
 
 }

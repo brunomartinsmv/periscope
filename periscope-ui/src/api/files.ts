@@ -1,20 +1,8 @@
-import { apiRequest, getApiBase, getStoredToken } from './client';
+import { apiRequest } from './client';
 import type { Patent } from '../types';
 
-export function downloadFileUrl(fileId: string): string {
-  return `${getApiBase()}/files/${fileId}`;
-}
-
 export async function downloadFile(fileId: string, filename?: string): Promise<void> {
-  const token = getStoredToken();
-  const response = await fetch(downloadFileUrl(fileId), {
-    credentials: 'include',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!response.ok) {
-    throw new Error(`Download failed (${response.status})`);
-  }
-  const blob = await response.blob();
+  const blob = await apiRequest<Blob>(`/files/${fileId}`, { responseType: 'blob' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

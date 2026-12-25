@@ -143,7 +143,7 @@ export interface Rule {
   name: string;
   acronym: string | null;
   type: string;
-  substitutions: string[] | Set<string> | null;
+  substitutions: string[] | null;
   countryAcronym: string | null;
   stateAcronym?: string | null;
   nature: string | null;

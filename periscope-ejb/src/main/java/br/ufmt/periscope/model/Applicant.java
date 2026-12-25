@@ -1,6 +1,8 @@
 package br.ufmt.periscope.model;
 
 import java.io.Serializable;
+import java.util.Comparator;
+import java.util.Objects;
 
 import dev.morphia.annotations.Embedded;
 import dev.morphia.annotations.Transient;
@@ -9,6 +11,7 @@ import dev.morphia.annotations.Transient;
 public class Applicant implements Serializable, Comparable<Applicant> {
 
     private static final long serialVersionUID = 8189474165213004815L;
+    private static final Comparator<String> NULL_SAFE_STR = Comparator.nullsFirst(Comparator.naturalOrder());
     private String name;
     private String acronym;
     private History history;
@@ -18,8 +21,6 @@ public class Applicant implements Serializable, Comparable<Applicant> {
     private Boolean harmonized = false;
     @Transient
     private Integer documentCount = 0;
-    @Transient
-    private Boolean selected = false;
 
     public Applicant() {
         country = new Country();
@@ -104,14 +105,6 @@ public class Applicant implements Serializable, Comparable<Applicant> {
         this.documentCount = documentCount;
     }
 
-    public Boolean getSelected() {
-        return selected;
-    }
-
-    public void setSelected(Boolean selected) {
-        this.selected = selected;
-    }
-
     @Override
     public String toString() {
         return name;
@@ -119,36 +112,37 @@ public class Applicant implements Serializable, Comparable<Applicant> {
 
     @Override
     public boolean equals(Object o) {
-        if (o instanceof Applicant) {
-            Applicant applicant = (Applicant) o;
-            if (applicant.getName().equals(this.getName())) {
-                if (applicant.country != null) {
-                    if (applicant.country.getAcronym().equals(this.country.getAcronym())) {
-                        return true;
-                    }
-                } else if (this.country == null) {
-                    return true;
-                }
-                return false;
-            }
+        if (this == o) {
+            return true;
         }
-        return false;
+        if (!(o instanceof Applicant other)) {
+            return false;
+        }
+        String thisCountryAcronym = this.country != null ? this.country.getAcronym() : null;
+        String otherCountryAcronym = other.country != null ? other.country.getAcronym() : null;
+        return Objects.equals(this.getName(), other.getName())
+                && Objects.equals(thisCountryAcronym, otherCountryAcronym);
+    }
+
+    @Override
+    public int hashCode() {
+        String countryAcronym = this.country != null ? this.country.getAcronym() : null;
+        return Objects.hash(this.getName(), countryAcronym);
     }
 
     @Override
     public int compareTo(Applicant o) {
-        int ret;
-        ret = this.name.compareTo(o.name);
-        if (ret == 0) {
-            if (this.country != null) {
-                ret = this.country.compareTo(o.country);
-                if (ret == 0) {
-                    if (this.acronym != null) {
-                        return this.acronym.compareTo(o.acronym);
-                    }
-                }
-            }
+        if (o == null) {
+            return 1;
         }
-        return ret;
+        int ret = NULL_SAFE_STR.compare(this.getName(), o.getName());
+        if (ret != 0) {
+            return ret;
+        }
+        ret = Comparator.nullsFirst(Country::compareTo).compare(this.country, o.country);
+        if (ret != 0) {
+            return ret;
+        }
+        return NULL_SAFE_STR.compare(this.acronym, o.acronym);
     }
 }

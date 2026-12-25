@@ -5,10 +5,6 @@ export function listUsers(): Promise<User[]> {
   return apiRequest<User[]>('/users');
 }
 
-export function getUser(id: string): Promise<User> {
-  return apiRequest<User>(`/users/${id}`);
-}
-
 export function createUser(data: UserRequest): Promise<User> {
   return apiRequest<User>('/users', { method: 'POST', body: data });
 }

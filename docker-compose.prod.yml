@@ -32,7 +32,10 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      MONGODB_URI: mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongodb:27017/${MONGODB_DATABASE:-Periscope}?authSource=admin
+      MONGODB_URI: mongodb://mongodb:27017/${MONGODB_DATABASE:-Periscope}
+      MONGODB_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
+      MONGODB_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
+      MONGODB_AUTH_SOURCE: admin
       MONGODB_DATABASE: ${MONGODB_DATABASE:-Periscope}
       PERISCOPE_DIR: /opt/periscope
       PERISCOPE_PRODUCTION: "true"

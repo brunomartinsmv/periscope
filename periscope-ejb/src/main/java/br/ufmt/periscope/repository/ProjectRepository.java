@@ -65,16 +65,9 @@ public class ProjectRepository {
     }
 
     private void addDbRefId(List<String> lista, Object ref) {
-        if (ref == null) {
-            return;
-        }
-        if (ref instanceof Document) {
-            Object id = ((Document) ref).get("$id");
-            if (id != null) {
-                lista.add(id.toString());
-            }
-        } else if (ref instanceof org.bson.types.ObjectId) {
-            lista.add(ref.toString());
+        String id = PatentRepository.extractRefId(ref);
+        if (id != null) {
+            lista.add(id);
         }
     }
 
@@ -92,19 +85,6 @@ public class ProjectRepository {
         }
 
         deleteProject(p);
-    }
-
-    public boolean isEmptyPatent(Project currentProject) {
-        MongoCollection<Document> coll = ds.getDatabase()
-                .getCollection(ds.getMapper().getEntityModel(Project.class).getCollectionName());
-        Document doc = coll.find(Filters.eq("_id", currentProject.getId()))
-                .projection(Projections.fields(Projections.slice("patents", 1)))
-                .first();
-        if (doc == null) {
-            return true;
-        }
-        Object patents = doc.get("patents");
-        return patents == null || (patents instanceof List && ((List<?>) patents).isEmpty());
     }
 
     public void deleteProject(Project project) {

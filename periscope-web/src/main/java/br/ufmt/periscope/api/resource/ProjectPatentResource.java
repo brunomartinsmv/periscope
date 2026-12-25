@@ -81,9 +81,7 @@ public class ProjectPatentResource {
         if (size <= 0 || size > 200) {
             size = 20;
         }
-        patentRepository.setCurrentProject(project);
-        patentRepository.setBlacklisted(blacklisted);
-        patentRepository.setCompleted(null);
+        int skip = PatentMapperSupport.safeSkip(page, size);
         Map<String, String> filters = new HashMap<>();
         if (q != null && !q.isBlank()) {
             filters.put("titleSelect", q.trim());
@@ -91,11 +89,11 @@ public class ProjectPatentResource {
         if (country != null && !country.isBlank()) {
             filters.put("applicationCountry.acronym", country.trim());
         }
-        List<Patent> patents = patentRepository.load(page * size, size, "publicationDate", 1, filters);
-        long total = patentRepository.getRowCount();
+        PatentRepository.PatentPage result = patentRepository.loadPage(
+                project, blacklisted, null, skip, size, "publicationDate", 1, filters);
         return PageDTO.of(
-                patents.stream().map(p -> PatentDTO.from(p, projectId)).toList(),
-                page, size, total);
+                result.content().stream().map(p -> PatentDTO.from(p, projectId)).toList(),
+                page, size, result.total());
     }
 
     @POST
@@ -178,29 +176,23 @@ public class ProjectPatentResource {
             throw ApiException.badRequest("Form field 'file' is required");
         }
         InputPart filePart = fileParts.get(0);
-        String fileName = extractFileName(filePart);
+        String fileName = PatentMapperSupport.extractFileName(filePart);
         long before = securitySupport.countPatents(project);
+        List<String> indexingWarnings = new ArrayList<>();
         try (InputStream is = filePart.getBody(InputStream.class, null)) {
             PatentImporter importer = importerFactory.getImporter(importerType.trim());
             if (!importer.initWithStream(is)) {
                 throw ApiException.badRequest("Could not parse file with importer " + importerType);
             }
-            patentRepository.savePatentToDatabase(importer, project);
+            patentRepository.savePatentToDatabase(importer, project, indexingWarnings);
         } catch (NoClassDefFoundError ex) {
             throw ApiException.badRequest(ex.getMessage());
-        } catch (RuntimeException ex) {
-            long afterError = securitySupport.countPatents(project);
-            if (afterError > before) {
-                List<String> messages = new ArrayList<>();
-                messages.add("Imported with indexing warning: " + ex.getMessage());
-                return new ImportResultDTO((int) (afterError - before), importerType.trim(), fileName, messages);
-            }
-            throw ex;
         }
         long after = securitySupport.countPatents(project);
         int imported = (int) Math.max(0, after - before);
-        List<String> messages = new ArrayList<>();
-        messages.add("Import finished");
+        List<String> messages = indexingWarnings.isEmpty()
+                ? List.of("Import finished")
+                : indexingWarnings;
         return new ImportResultDTO(imported, importerType.trim(), fileName, messages);
     }
 
@@ -210,21 +202,5 @@ public class ProjectPatentResource {
             return null;
         }
         return parts.get(0).getBodyAsString();
-    }
-
-    private static String extractFileName(InputPart part) {
-        String header = part.getHeaders().getFirst("Content-Disposition");
-        if (header == null) {
-            return "upload";
-        }
-        for (String token : header.split(";")) {
-            if (token.trim().startsWith("filename")) {
-                String[] name = token.split("=");
-                if (name.length > 1) {
-                    return name[1].trim().replace("\"", "");
-                }
-            }
-        }
-        return "upload";
     }
 }

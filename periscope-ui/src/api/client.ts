@@ -39,6 +39,7 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   auth?: boolean;
   formData?: FormData;
+  responseType?: 'json' | 'blob';
   skipUnauthorizedHandler?: boolean;
 }
 
@@ -66,6 +67,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     body,
     auth = true,
     formData,
+    responseType,
     skipUnauthorizedHandler = false,
     headers: customHeaders,
     ...rest
@@ -111,6 +113,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   if (response.status === 204) {
     return undefined as T;
+  }
+
+  if (responseType === 'blob') {
+    return (await response.blob()) as T;
   }
 
   const contentType = response.headers.get('Content-Type') || '';
