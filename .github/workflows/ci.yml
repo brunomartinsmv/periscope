@@ -197,8 +197,9 @@ jobs:
             exit 1
           fi
 
-          # Assemble the exact WildFly runtime stage with the freshly built WAR.
-          docker build -t periscope:ci -f - . <<'DOCKERFILE'
+          # Assemble the exact WildFly runtime stage using periscope-web/target as context
+          # (repo root .dockerignore excludes target/).
+          docker build -t periscope:ci -f - periscope-web/target <<'DOCKERFILE'
           FROM quay.io/wildfly/wildfly:34.0.1.Final-jdk21
           ENV MONGODB_URI=mongodb://mongodb:27017 \
               MONGODB_DATABASE=Periscope \
@@ -216,7 +217,7 @@ jobs:
           finally,end-try,\
           stop-embedded-server'
           USER root
-          COPY --chown=jboss:jboss periscope-web/target/periscope.war /opt/jboss/wildfly/standalone/deployments/periscope.war
+          COPY --chown=jboss:jboss periscope.war /opt/jboss/wildfly/standalone/deployments/periscope.war
           USER jboss
           EXPOSE 8080
           CMD ["/opt/jboss/wildfly/bin/standalone.sh", "-b", "0.0.0.0"]
